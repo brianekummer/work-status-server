@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 
 import CombinedStatus from '../models/combined-status';
 import Logger from '../services/logger';
-import SlackStatus from '../models/slack-status';
+import SlackStatus, { type SlackProfile } from '../models/slack-status';
 import SlackService from '../services/slack-service';
 import StatusCondition from '../models/status-condition';
 import StatusConditionService from '../services/status-condition-service';
@@ -26,6 +26,10 @@ const OUT_OF_OFFICE_MIN_HOURS = process.env.OUT_OF_OFFICE_MIN_HOURS || 9999; // 
 const slackService = new SlackService();
 const statusConditionService = new StatusConditionService(workerData.statusConditionsFilename);
 
+type WorkerRequest =
+  | { type: 'refresh'; combinedStatus: CombinedStatus; refreshWorkProfile: boolean }
+  | { type: 'work_profile_update'; combinedStatus: CombinedStatus; profile: SlackProfile };
+
 
 /**
  * The main thread sent the current combined status and is requesting
@@ -36,10 +40,15 @@ const statusConditionService = new StatusConditionService(workerData.statusCondi
  *                            JavaScript class, so we must convert it so
  *                            we can later use its methods
  */
-parentPort!.on('message', (oldCombinedStatus: CombinedStatus) => {
-  oldCombinedStatus = CombinedStatus.fromJsonObject(oldCombinedStatus);
+parentPort!.on('message', (request: WorkerRequest) => {
+  const oldCombinedStatus = CombinedStatus.fromJsonObject(request.combinedStatus);
+  const refreshWorkProfile = request.type === 'refresh' && request.refreshWorkProfile;
 
-  getLatestStatus(oldCombinedStatus)
+  if (request.type === 'work_profile_update') {
+    slackService.updateWorkProfile(request.profile);
+  }
+
+  getLatestStatus(oldCombinedStatus, refreshWorkProfile)
   .then((newCombinedStatus: CombinedStatus) => 
     parentPort!.postMessage(newCombinedStatus));
 });
@@ -75,11 +84,12 @@ function isStatusOutOfOfficeForPto(workSlackStatus: SlackStatus, statusStartTime
  * @returns a promise for a CombinedStatus
  */
 function getLatestStatus(
-  oldCombinedStatus: CombinedStatus
+  oldCombinedStatus: CombinedStatus,
+  refreshWorkProfile: boolean
 ): Promise<CombinedStatus> {
   return Promise.resolve(
     Promise.all([
-      slackService.getSlackStatus(SlackService.ACCOUNTS.WORK),
+      slackService.getSlackStatus(SlackService.ACCOUNTS.WORK, refreshWorkProfile),
       slackService.getSlackStatus(SlackService.ACCOUNTS.HOME)
     ])
     .then(statuses => {

@@ -7,7 +7,17 @@ import Client from '../models/client';
 import CombinedStatus from '../models/combined-status';
 import EmojiService from '../services/emoji-service';
 import Logger from '../services/logger';
+import SlackEventsService from '../services/slack-events-service';
+import SlackPollingSchedule from '../services/slack-polling-schedule';
 import { PAGES } from '../constants';
+
+function positiveIntegerEnv(name: string, value: string | undefined, defaultValue: number): number {
+  const parsedValue = Number(value || defaultValue);
+  if (!Number.isInteger(parsedValue) || parsedValue <= 0) {
+    throw new Error(`${name} must be a positive integer`);
+  }
+  return parsedValue;
+}
 
 
 /**
@@ -22,10 +32,18 @@ import { PAGES } from '../constants';
  *   - Periodically sending the status to all the web clients
  */
 export default class StatusController {
-  private readonly SERVER_POLLING_MS: number = (process.env.SERVER_POLLING_SECONDS || 30) * 1000;
+  private readonly slackPollingSchedule = new SlackPollingSchedule();
+  private readonly SLACK_STATUS_RECONCILIATION_MS = positiveIntegerEnv(
+    'SLACK_STATUS_RECONCILIATION_SECONDS',
+    process.env.SLACK_STATUS_RECONCILIATION_SECONDS,
+    21600
+  ) * 1000;
   private readonly TEAMS_HEARTBEAT_TIMEOUT_MS: number = (parseInt(`${process.env.TEAMS_HEARTBEAT_TIMEOUT_SECONDS || 90}`, 10) || 90) * 1000;
+  private readonly slackEventsService: SlackEventsService | undefined;
 
   private clients: Map<string, Client> = new Map<string, Client>();
+  private lastSlackPollAt = 0;
+  private nextWorkProfileRefreshAt = 0;
   
   // combinedStatus is required to be a module-level variable because it 
   // contains slack.statusStartTime. This does not come from Slack and is 
@@ -47,14 +65,20 @@ export default class StatusController {
     this.worker = worker;
     this.emojiService = emojiService;
 
+    const signingSecret = process.env.SLACK_SIGNING_SECRET || '';
+    const userId = process.env.SLACK_USER_ID || '';
+    if (Boolean(signingSecret) !== Boolean(userId)) {
+      throw new Error('SLACK_SIGNING_SECRET and SLACK_USER_ID must both be configured to enable Slack Events API');
+    }
+    this.slackEventsService = signingSecret && userId
+      ? new SlackEventsService(signingSecret, userId)
+      : undefined;
+
     this.worker.on('message', (newCombinedStatus: CombinedStatus) => 
       this.processWorkerThreadMessage(newCombinedStatus));
   
-    this.tellWorkerToGetLatestSlackStatus();
-    setInterval(() => {
-      this.refreshTeamsOverrideState();
-      this.tellWorkerToGetLatestSlackStatus();
-    }, this.SERVER_POLLING_MS); 
+    this.scheduleSlackPoll();
+    setInterval(() => this.pushStatusToAllClients(), 60000);
   }
 
 
@@ -227,7 +251,7 @@ export default class StatusController {
    */
   public updatedSlackStatus(response: Response) {
     Logger.debug(`StatusController.updatedStatus(), checking for updates`);
-    this.tellWorkerToGetLatestSlackStatus();
+    this.tellWorkerToGetLatestSlackStatus(true);
 
     Logger.debug(`StatusController.updatedSlackStatus(), turning screen on, combinedStatus.status = ${JSON.stringify(this.combinedStatus.status)}`);
 
@@ -240,6 +264,42 @@ export default class StatusController {
     this.turnScreenOn();
 
     response.status(200).end();
+  }
+
+
+  /**
+   * Accept a Slack Events API request and apply changes to the configured work user.
+   */
+  public handleSlackEvents(request: Request, response: Response) {
+    if (!this.slackEventsService) {
+      return response.status(404).end();
+    }
+
+    try {
+      const result = this.slackEventsService.getResult(
+        request.rawBody,
+        request.get('x-slack-request-timestamp'),
+        request.get('x-slack-signature')
+      );
+
+      if (result.type === 'challenge') {
+        return response.status(200).json({ challenge: result.challenge });
+      }
+
+      if (result.type === 'work_profile_update') {
+        this.worker.postMessage({
+          type: 'work_profile_update',
+          combinedStatus: this.combinedStatus,
+          profile: result.profile
+        });
+      }
+
+      return response.status(200).end();
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Logger.warn(`StatusController.handleSlackEvents(): rejected request: ${errorMessage}`);
+      return response.status(401).end();
+    }
   }
   
 
@@ -276,8 +336,35 @@ export default class StatusController {
    * Tell the worker thread to go get the latest Slack status, instead of 
    * waiting for the polling to happen
    */
-  private tellWorkerToGetLatestSlackStatus() {
-    this.worker.postMessage(this.combinedStatus);
+  private tellWorkerToGetLatestSlackStatus(forceWorkProfileRefresh: boolean = false) {
+    const now = Date.now();
+    const refreshWorkProfile = forceWorkProfileRefresh
+      || !this.slackEventsService
+      || now >= this.nextWorkProfileRefreshAt;
+    if (refreshWorkProfile) {
+      this.nextWorkProfileRefreshAt = now + this.SLACK_STATUS_RECONCILIATION_MS;
+    }
+
+    this.worker.postMessage({
+      type: 'refresh',
+      combinedStatus: this.combinedStatus,
+      refreshWorkProfile
+    });
+  }
+
+
+  private scheduleSlackPoll() {
+    const now = Date.now();
+    const intervalSeconds = this.slackPollingSchedule.getIntervalSeconds();
+    const intervalMs = intervalSeconds * 1000;
+
+    if (now - this.lastSlackPollAt >= intervalMs) {
+      this.lastSlackPollAt = now;
+      this.refreshTeamsOverrideState();
+      this.tellWorkerToGetLatestSlackStatus();
+    }
+
+    setTimeout(() => this.scheduleSlackPoll(), Math.min(intervalMs, 60000));
   }
 
 

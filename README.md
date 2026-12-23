@@ -19,7 +19,7 @@ This is the server-side part of my work-from-home status indicator project that 
 My repo [`work-status-android`](https://github.com/brianekummer/work-status-android) contains the very simple Android app that runs on my Android phones.
 
 ## App Features
-- It polls Slack for the status and presence of my work and home Slack accounts and maps those into an appropriate status to display on the phones. For example, if I'm on PTO from work for a few days, but my home Slack account shows me in a non-work meeting, that non-work meeting is what will display on my status phones.
+- It combines Slack status and presence from my work and home accounts to choose what to display on the phones. Work-account profile changes can arrive through Slack Events API; presence and the optional home account are polled on a configurable schedule.
     - This mapping of status/presence is stored in a csv file
     - It has a webhook that Home Assistant calls with updates. This means there is no polling of Home Assistant.
 - I have two phones- one outside of my office and another on my office desk
@@ -41,7 +41,7 @@ You need to define an app in Slack to get a security token which you can use to 
   - The "User OAuth Token" you'll get will start with `xoxp-`
   - You'll need to log into your work Slack and do this for your work account
   - If you're also using a home account, you'll also need to login to that and repeat these steps
-  - I have been using Slack's "Web API" and not their newer "Events API", because the Events API doesn't provide for subscribing to user presence
+  - Slack's Events API can notify this app about profile status changes, but does not provide presence updates, so the app still polls presence.
 - First sign up for the Slack developer program at https://api.slack.com/docs/developer-sandbox
 - Go to https://api.slack.com/apps to define your app
 - On the left toolbar, under Features, is the "OAuth & Permissions" section
@@ -52,8 +52,9 @@ You need to define an app in Slack to get a security token which you can use to 
 ## Technical Details
 - General strategy
     - The mappings of status/presence for work and home are stored in the file `status-conditions.csv`, which is read upon startup, and a watcher re-reads whenever it changes. This avoids the need to restart the application for those changes to take effect.
-    - A worker thread runs in the background every `SERVER_POLLING_SECONDS` and polls Slack for status updates, which is maintained by `StatusController`
-    - `StatusController` pushes the up-to-date status to every client using Server Sent Events (SSE) every `SERVER_POLLING_SECONDS`
+    - A worker thread polls Slack presence on a configurable schedule: frequently during weekday active hours and less frequently overnight and on weekends
+    - When Slack Events API is configured, work-account profile status changes arrive through `user_change` events; a slower reconciliation poll recovers from missed events
+    - `StatusController` pushes updates and keepalives to clients using Server Sent Events (SSE)
     - Font AwesomeAdd comment
        - Font Awesome is used to display the icon denoting heating/cooling/fan on the desk page
        - Font Awesome now requires an id because there is a free tier, which I'm using
@@ -64,13 +65,15 @@ You need to define an app in Slack to get a security token which you can use to 
        - Because I need to include my Font Awesome account id in the HTML, and I don't want to hard-code that and check it into GitHub, I must inject that into the HTML, so I'm using Mustache to do that
     - The wall phone is accessed by /wall
     - The wall and desk phones make a call to /api/status-updates to initiate getting status updates streamed to them
+    - Slack sends profile change events to `/api/slack/events`
     - The webhook that Home Assistant calls is /api/home-assistant-update
-    - I set my Slack statuses on my work laptop and home computer using an automation tool that makes HTTP POST calls to Slack's API (such as https://slack.com/api/users.profile.set and https://slack.com/api/users.setPresence). Since this app is polling Slack
+    - I set my Slack statuses on my work laptop and home computer using an automation tool that makes HTTP POST calls to Slack's API (such as https://slack.com/api/users.profile.set and https://slack.com/api/users.setPresence). The `/api/updated-slack-status` callback requests an immediate refresh.
     ', (request: Request, response: Response) => statusController.startStreamingStatusUpdates(request, response));
   router.post('/api/updated-slack-status', (request: Request, response: Response) => statusController.updatedSlackStatus(response));
-- Why polling Slack instead of subscribing? (as of January 2025)
-    - Slack's "Real Time Messaging" (RTM) API can do subscriptions, but it is deprecated, to be discontinued in 2025 or 2026 ([link](https://api.slack.com/legacy/rtm))
-    - Slack's newest "Events API" allows subscribing to status, but does NOT support subscribing to presence ([link](https://api.slack.com/apis/presence-and-status#presence-querying-events)) and [it doesn't look like they intend to](https://github.com/slackapi/node-slack-sdk/issues/2129)
+- Slack Events API setup
+    - In your Slack app, subscribe to the workspace `user_change` event and grant the `users:read` scope. The event includes a user's custom status fields; presence still needs to be queried ([Slack event docs](https://docs.slack.dev/reference/events/user_change), [status and presence docs](https://docs.slack.dev/apis/web-api/user-presence-and-status)).
+    - Set the Events API Request URL to `https://<your-public-server>/api/slack/events` and route it to this app.
+    - Configure `SLACK_SIGNING_SECRET` from your app's Basic Information page and `SLACK_USER_ID` for your work account. The server verifies Slack signatures and ignores events for other users.
 
 - NPM packages
     - `body-parser`, for parsing the body of the webhook data from Home Assistant
@@ -91,13 +94,20 @@ You need to define an app in Slack to get a security token which you can use to 
 - Required environment variables
     - `SLACK_TOKEN_WORK`, is the Slack security token for my work account
     - `SLACK_TOKEN_HOME`, is the Slack security token for my home account, optional
-    - `SERVER_POLLING_SECONDS`, is the refresh time on the server side, defaults to 30 seconds
+    - `SLACK_POLLING_ACTIVE_SECONDS`, presence polling interval on weekdays during active hours; defaults to 30 seconds
+    - `SLACK_POLLING_INACTIVE_SECONDS`, presence polling interval overnight and on weekends; defaults to 300 seconds
+    - `SLACK_POLLING_START_TIME`, weekday active-hours start in `HH:mm` local time; defaults to `07:00`
+    - `SLACK_POLLING_END_TIME`, weekday active-hours end in `HH:mm` local time; defaults to `19:00`
+    - `SLACK_POLLING_TIMEZONE`, optional IANA timezone for the schedule; defaults to the server's local timezone
+    - `SLACK_STATUS_RECONCILIATION_SECONDS`, how often to re-fetch work profile status when Slack Events API is enabled; defaults to 21600 seconds (6 hours)
+    - `SLACK_SIGNING_SECRET` and `SLACK_USER_ID`, both required to enable Slack profile events. If either is unset, profile status continues to be polled on the presence schedule.
+    - `SERVER_POLLING_SECONDS`, legacy fallback for `SLACK_POLLING_ACTIVE_SECONDS`; defaults to 30 seconds
     - `LOG_LEVEL`, is the logging level- code uses `ERROR`|`INFO`|`DEBUG`
 
 ## Technical Oddities/Issues
 These are things that are a little odd, but I'll live with them because fixing them is too much work, or causes other oddities I'd rather not live with.
 - Because I am no longer polling Home Assistant, when this application starts, there is no Home Assistant data until it sends the next update. This could be a minute, or maybe 45 minutes, depending on what's happening. In this case, the desk phone will show the waster/dryer/thermometer icons but no text until the next time Home Assistant pushes an updated status.
-- For changing OOO to PTO status, when this code sees that I'm OOO for x hours, it changes my Slack status to PTO. This happens as soon as this code sees that my Slack status has changed to "Out Of Office - Outlook Calendar".
+- For changing OOO to PTO status, when this code sees that I'm OOO for x hours, it changes my Slack status to PTO. This happens as soon as this code sees that my Slack status has changed to "Out Of Office - Outlook Calendar" through an event or scheduled poll.
     - In Outlook, if you delete that calendar entry during your PTO (maybe I take a half day instead of a full day), the Outlook app in Slack doesn't clear your status.
     - This is a little odd, but is such a minor issue that it's not worth coding for.
 

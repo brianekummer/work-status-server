@@ -21,24 +21,34 @@ export default class SlackStatus {
     public readonly expiration: number = 0, 
     public readonly presence: string = '') {}
 
+  public static fromProfile(profile: SlackProfile, presence: string): SlackStatus {
+    return new SlackStatus(
+      profile.huddle_state === 'in_a_huddle'
+        ? this.EMOJI.CALL
+        : profile.status_emoji || '',
+      profile.status_text || '',
+      profile.status_expiration || 0,
+      presence
+    );
+  }
+
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   public static fromApi(slackApiProfileResponse: any, slackApiPresenceResponse: any): SlackStatus {
     // Slack huddles don't set an emoji, they only set the "huddle_state" property.
     // For my purposes, while in a huddle, changing the emoji to be the same as the emoji
     // for a Slack call is fine.
-    return new SlackStatus(
-      slackApiProfileResponse.profile.huddle_state === 'in_a_huddle' 
-                  ? this.EMOJI.CALL
-                  : slackApiProfileResponse.profile.status_emoji, 
-      slackApiProfileResponse.profile.status_text,
-      slackApiProfileResponse.profile.status_expiration || 0,
-      slackApiPresenceResponse.presence
-    );
+    return this.fromProfile(slackApiProfileResponse.profile, slackApiPresenceResponse.presence);
   }
-
 
   public toString(): string {
     return `${this.emoji}/${this.text}/${this.expiration}/${this.presence}`;
   }
+}
+
+export interface SlackProfile {
+  status_text?: string;
+  status_emoji?: string;
+  status_expiration?: number;
+  huddle_state?: string;
 }
