@@ -32,12 +32,95 @@ test('uses the event-cached work profile while polling presence', async () => {
     assert.deepEqual(requestedUrls, ['https://slack.com/api/users.getPresence']);
     assert.equal(status.text, 'Working');
     assert.equal(status.presence, 'away');
+
+    service.updateWorkProfile({
+      status_text: 'Lunch',
+      status_emoji: ':sandwich:',
+      status_expiration: 0
+    });
+    const eventUpdatedStatus = await service.getSlackStatus(SlackService.ACCOUNTS.WORK, false, false);
+
+    assert.deepEqual(requestedUrls, ['https://slack.com/api/users.getPresence']);
+    assert.equal(eventUpdatedStatus.text, 'Lunch');
+    assert.equal(eventUpdatedStatus.presence, 'away');
   } finally {
     global.fetch = previousFetch;
     if (previousToken === undefined) {
       delete process.env.SLACK_TOKEN_WORK;
     } else {
       process.env.SLACK_TOKEN_WORK = previousToken;
+    }
+  }
+});
+
+test('refreshes the profile without querying presence', async () => {
+  const previousToken = process.env.SLACK_TOKEN_WORK;
+  const previousFetch = global.fetch;
+  const requestedUrls = [];
+
+  process.env.SLACK_TOKEN_WORK = 'test-token';
+  global.fetch = async url => {
+    requestedUrls.push(url);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        profile: { status_text: 'Meeting', status_emoji: ':spiral_calendar_pad:', status_expiration: 0 }
+      })
+    };
+  };
+
+  try {
+    const service = new SlackService();
+    const status = await service.getSlackStatus(SlackService.ACCOUNTS.WORK, true, false);
+
+    assert.deepEqual(requestedUrls, ['https://slack.com/api/users.profile.get']);
+    assert.equal(status.text, 'Meeting');
+  } finally {
+    global.fetch = previousFetch;
+    if (previousToken === undefined) {
+      delete process.env.SLACK_TOKEN_WORK;
+    } else {
+      process.env.SLACK_TOKEN_WORK = previousToken;
+    }
+  }
+});
+
+test('a home-account polling refresh still fetches profile and presence', async () => {
+  const previousToken = process.env.SLACK_TOKEN_HOME;
+  const previousFetch = global.fetch;
+  const requestedUrls = [];
+
+  process.env.SLACK_TOKEN_HOME = 'test-home-token';
+  global.fetch = async url => {
+    requestedUrls.push(url);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => url.includes('users.profile.get')
+        ? { profile: { status_text: 'Playing', status_emoji: ':8bit:', status_expiration: 0 } }
+        : { presence: 'away' }
+    };
+  };
+
+  try {
+    const service = new SlackService();
+    const status = await service.getSlackStatus(SlackService.ACCOUNTS.HOME);
+
+    assert.deepEqual(requestedUrls.sort(), [
+      'https://slack.com/api/users.getPresence',
+      'https://slack.com/api/users.profile.get'
+    ]);
+    assert.equal(status.text, 'Playing');
+    assert.equal(status.presence, 'away');
+  } finally {
+    global.fetch = previousFetch;
+    if (previousToken === undefined) {
+      delete process.env.SLACK_TOKEN_HOME;
+    } else {
+      process.env.SLACK_TOKEN_HOME = previousToken;
     }
   }
 });

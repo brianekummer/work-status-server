@@ -19,7 +19,8 @@ export default class SlackService {
 
   
   private readonly SLACK_TOKENS = [process.env.SLACK_TOKEN_WORK, process.env.SLACK_TOKEN_HOME || ''];
-  private cachedWorkProfile: SlackProfile | undefined;
+  private readonly cachedProfiles: (SlackProfile | undefined)[] = [];
+  private readonly cachedPresences: (string | undefined)[] = [];
 
 
   /**
@@ -45,11 +46,15 @@ export default class SlackService {
    * then an an object with empty values is returned.
    */
   public updateWorkProfile(profile: SlackProfile): void {
-    this.cachedWorkProfile = profile;
+    this.cachedProfiles[SlackService.ACCOUNTS.WORK] = profile;
   }
 
 
-  public async getSlackStatus(account: ACCOUNTS, refreshProfile: boolean = true): Promise<SlackStatus> {
+  public async getSlackStatus(
+    account: ACCOUNTS,
+    refreshProfile: boolean = true,
+    refreshPresence: boolean = true
+  ): Promise<SlackStatus> {
     if (!this.SLACK_TOKENS[account]) {
       // We do not have a token for this Slack account, so return an empty status
       return SlackStatus.EMPTY_STATUS;
@@ -58,42 +63,46 @@ export default class SlackService {
     const accountName = account === SlackService.ACCOUNTS.WORK ? 'WORK' : 'HOME';
     const headers = this.getHeaders(account);
     const requestOptions = { method: 'GET', headers };
-    const cachedWorkProfile = this.cachedWorkProfile;
-    const shouldFetchProfile = account === SlackService.ACCOUNTS.HOME
-      || refreshProfile
-      || !cachedWorkProfile;
 
     try {
       const [profileResponse, presenceResponse] = await Promise.all([
-        shouldFetchProfile
+        refreshProfile
           ? Utilities.fetchWithRetry('https://slack.com/api/users.profile.get', requestOptions, `${accountName} profile fetch`)
           : Promise.resolve(undefined),
-        Utilities.fetchWithRetry('https://slack.com/api/users.getPresence', requestOptions, `${accountName} presence fetch`)
+        refreshPresence
+          ? Utilities.fetchWithRetry('https://slack.com/api/users.getPresence', requestOptions, `${accountName} presence fetch`)
+          : Promise.resolve(undefined)
       ]);
 
-      if ((profileResponse && !profileResponse.ok) || !presenceResponse.ok) {
+      if ((profileResponse && !profileResponse.ok) || (presenceResponse && !presenceResponse.ok)) {
         Logger.error(`SlackService.getSlackStatus(), API error for ${accountName}: 
           Profile status: ${profileResponse?.status || 'cached'} ${profileResponse?.statusText || ''},
-          Presence status: ${presenceResponse.status} ${presenceResponse.statusText}`);
+          Presence status: ${presenceResponse?.status || 'cached'} ${presenceResponse?.statusText || ''}`);
         return SlackStatus.ERROR_STATUS;
       }
 
-      const presenceJson = await presenceResponse.json();
-      let profile: SlackProfile;
-
       if (profileResponse) {
         const profileJson = await profileResponse.json();
-        profile = profileJson.profile;
-        if (account === SlackService.ACCOUNTS.WORK) {
-          this.cachedWorkProfile = profile;
+        if (typeof profileJson.profile !== 'object' || profileJson.profile === null) {
+          throw new Error(`Slack profile response was invalid for ${accountName}`);
         }
-      } else if (cachedWorkProfile) {
-        profile = cachedWorkProfile;
-      } else {
-        throw new Error('Work Slack profile is unavailable');
+        this.cachedProfiles[account] = profileJson.profile;
       }
 
-      const slackStatus = SlackStatus.fromProfile(profile, presenceJson.presence);
+      if (presenceResponse) {
+        const presenceJson = await presenceResponse.json();
+        if (typeof presenceJson.presence !== 'string') {
+          throw new Error(`Slack presence response was invalid for ${accountName}`);
+        }
+        this.cachedPresences[account] = presenceJson.presence;
+      }
+
+      const profile = this.cachedProfiles[account];
+      if (!profile) {
+        return SlackStatus.EMPTY_STATUS;
+      }
+
+      const slackStatus = SlackStatus.fromProfile(profile, this.cachedPresences[account] || '');
       Logger.debug(`Got SLACK for ${accountName}: ${slackStatus.toString()}`);
       return slackStatus;
 

@@ -27,7 +27,13 @@ const slackService = new SlackService();
 const statusConditionService = new StatusConditionService(workerData.statusConditionsFilename);
 
 type WorkerRequest =
-  | { type: 'refresh'; combinedStatus: CombinedStatus; refreshWorkProfile: boolean }
+  | {
+      type: 'refresh';
+      combinedStatus: CombinedStatus;
+      refreshWorkProfile: boolean;
+      refreshWorkPresence: boolean;
+      refreshHome: boolean;
+    }
   | { type: 'work_profile_update'; combinedStatus: CombinedStatus; profile: SlackProfile };
 
 
@@ -43,12 +49,14 @@ type WorkerRequest =
 parentPort!.on('message', (request: WorkerRequest) => {
   const oldCombinedStatus = CombinedStatus.fromJsonObject(request.combinedStatus);
   const refreshWorkProfile = request.type === 'refresh' && request.refreshWorkProfile;
+  const refreshWorkPresence = request.type === 'refresh' && request.refreshWorkPresence;
+  const refreshHome = request.type === 'refresh' && request.refreshHome;
 
   if (request.type === 'work_profile_update') {
     slackService.updateWorkProfile(request.profile);
   }
 
-  getLatestStatus(oldCombinedStatus, refreshWorkProfile)
+  getLatestStatus(oldCombinedStatus, refreshWorkProfile, refreshWorkPresence, refreshHome)
   .then((newCombinedStatus: CombinedStatus) => 
     parentPort!.postMessage(newCombinedStatus));
 });
@@ -85,12 +93,14 @@ function isStatusOutOfOfficeForPto(workSlackStatus: SlackStatus, statusStartTime
  */
 function getLatestStatus(
   oldCombinedStatus: CombinedStatus,
-  refreshWorkProfile: boolean
+  refreshWorkProfile: boolean,
+  refreshWorkPresence: boolean,
+  refreshHome: boolean
 ): Promise<CombinedStatus> {
   return Promise.resolve(
     Promise.all([
-      slackService.getSlackStatus(SlackService.ACCOUNTS.WORK, refreshWorkProfile),
-      slackService.getSlackStatus(SlackService.ACCOUNTS.HOME)
+      slackService.getSlackStatus(SlackService.ACCOUNTS.WORK, refreshWorkProfile, refreshWorkPresence),
+      slackService.getSlackStatus(SlackService.ACCOUNTS.HOME, refreshHome, refreshHome)
     ])
     .then(statuses => {
       // Statuses are returned in the same order they were called in Promises.all() 

@@ -52,7 +52,7 @@ You need to define an app in Slack to get a security token which you can use to 
 ## Technical Details
 - General strategy
     - The mappings of status/presence for work and home are stored in the file `status-conditions.csv`, which is read upon startup, and a watcher re-reads whenever it changes. This avoids the need to restart the application for those changes to take effect.
-    - A worker thread polls Slack presence on a configurable schedule: frequently during weekday active hours and less frequently overnight and on weekends
+    - Work-account presence and home-account status/presence are polled on separate configurable schedules. By default, work presence is checked every two minutes during weekday active hours and not on a schedule outside those hours; home polling keeps its existing 30-second/5-minute cadence.
     - When Slack Socket Mode is configured, work-account profile status changes arrive through `user_change` events; a slower reconciliation poll recovers from missed events
     - `StatusController` pushes updates and keepalives to clients using Server Sent Events (SSE)
     - Font AwesomeAdd comment
@@ -95,13 +95,15 @@ You need to define an app in Slack to get a security token which you can use to 
 - Required environment variables
     - `SLACK_TOKEN_WORK`, is the Slack security token for my work account
     - `SLACK_TOKEN_HOME`, is the Slack security token for my home account, optional
-    - `SLACK_POLLING_ACTIVE_SECONDS`, presence polling interval on weekdays during active hours; defaults to 30 seconds
-    - `SLACK_POLLING_INACTIVE_SECONDS`, presence polling interval overnight and on weekends; defaults to 300 seconds
+    - `SLACK_WORK_POLLING_ACTIVE_SECONDS`, work-account presence polling interval on weekdays during active hours; defaults to 120 seconds
+    - `SLACK_WORK_POLLING_INACTIVE_SECONDS`, work-account polling interval overnight and on weekends; defaults to 0 (disabled)
+    - `SLACK_POLLING_ACTIVE_SECONDS`, home-account profile/presence polling interval on weekdays during active hours; defaults to 30 seconds
+    - `SLACK_POLLING_INACTIVE_SECONDS`, home-account profile/presence polling interval overnight and on weekends; defaults to 300 seconds
     - `SLACK_POLLING_START_TIME`, weekday active-hours start in `HH:mm` local time; defaults to `07:00`
     - `SLACK_POLLING_END_TIME`, weekday active-hours end in `HH:mm` local time; defaults to `19:00`
     - `SLACK_POLLING_TIMEZONE`, optional IANA timezone for the schedule; defaults to the server's local timezone
-    - `SLACK_STATUS_RECONCILIATION_SECONDS`, how often to re-fetch the work profile while Socket Mode is connected; defaults to 900 seconds
-    - `SLACK_APP_TOKEN` and `SLACK_USER_ID`, both required to enable Socket Mode profile events. While disconnected, profile status is polled on the presence schedule.
+    - `SLACK_STATUS_RECONCILIATION_SECONDS`, how often to re-fetch the work profile while Socket Mode is connected; defaults to 21600 seconds (6 hours)
+    - `SLACK_APP_TOKEN` and `SLACK_USER_ID`, both required to enable Socket Mode profile events. Profile reconciliation also runs every six hours; reconnects and explicit refreshes trigger an immediate profile fetch.
     - `SERVER_POLLING_SECONDS`, legacy fallback for `SLACK_POLLING_ACTIVE_SECONDS`; defaults to 30 seconds
     - `LOG_LEVEL`, is the logging level- code uses `ERROR`|`INFO`|`DEBUG`
 

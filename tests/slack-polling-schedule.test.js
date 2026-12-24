@@ -8,6 +8,8 @@ const settingNames = [
   'SERVER_POLLING_SECONDS',
   'SLACK_POLLING_ACTIVE_SECONDS',
   'SLACK_POLLING_INACTIVE_SECONDS',
+  'SLACK_WORK_POLLING_ACTIVE_SECONDS',
+  'SLACK_WORK_POLLING_INACTIVE_SECONDS',
   'SLACK_POLLING_START_TIME',
   'SLACK_POLLING_END_TIME',
   'SLACK_POLLING_TIMEZONE'
@@ -33,10 +35,12 @@ function withSettings(settings, callback) {
   }
 }
 
-test('polling schedule uses the active interval only on weekdays within configured hours', () => {
+test('work and home accounts use independent intervals within configured work hours', () => {
   withSettings({
     SLACK_POLLING_ACTIVE_SECONDS: '45',
     SLACK_POLLING_INACTIVE_SECONDS: '300',
+    SLACK_WORK_POLLING_ACTIVE_SECONDS: '120',
+    SLACK_WORK_POLLING_INACTIVE_SECONDS: '0',
     SLACK_POLLING_START_TIME: '07:00',
     SLACK_POLLING_END_TIME: '19:00',
     SLACK_POLLING_TIMEZONE: 'UTC'
@@ -44,10 +48,25 @@ test('polling schedule uses the active interval only on weekdays within configur
     const schedule = new SlackPollingSchedule();
     const at = value => DateTime.fromISO(value, { zone: 'UTC' });
 
-    assert.equal(schedule.getIntervalSeconds(at('2026-12-21T07:00:00')), 45);
-    assert.equal(schedule.getIntervalSeconds(at('2026-12-21T18:59:00')), 45);
-    assert.equal(schedule.getIntervalSeconds(at('2026-12-21T19:00:00')), 300);
-    assert.equal(schedule.getIntervalSeconds(at('2026-12-20T12:00:00')), 300);
+    assert.equal(schedule.getWorkIntervalSeconds(at('2026-12-21T07:00:00')), 120);
+    assert.equal(schedule.getHomeIntervalSeconds(at('2026-12-21T07:00:00')), 45);
+    assert.equal(schedule.getWorkIntervalSeconds(at('2026-12-21T18:59:00')), 120);
+    assert.equal(schedule.getWorkIntervalSeconds(at('2026-12-21T19:00:00')), 0);
+    assert.equal(schedule.getHomeIntervalSeconds(at('2026-12-21T19:00:00')), 300);
+    assert.equal(schedule.getWorkIntervalSeconds(at('2026-12-20T12:00:00')), 0);
+    assert.equal(schedule.getHomeIntervalSeconds(at('2026-12-20T12:00:00')), 300);
+  });
+});
+
+test('work polling defaults to two minutes during active hours and is disabled outside them', () => {
+  withSettings({ SLACK_POLLING_TIMEZONE: 'UTC' }, () => {
+    const schedule = new SlackPollingSchedule();
+    const at = value => DateTime.fromISO(value, { zone: 'UTC' });
+
+    assert.equal(schedule.getWorkIntervalSeconds(at('2026-12-21T12:00:00')), 120);
+    assert.equal(schedule.getWorkIntervalSeconds(at('2026-12-20T12:00:00')), 0);
+    assert.equal(schedule.getHomeIntervalSeconds(at('2026-12-21T12:00:00')), 30);
+    assert.equal(schedule.getHomeIntervalSeconds(at('2026-12-20T12:00:00')), 300);
   });
 });
 

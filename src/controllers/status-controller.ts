@@ -36,13 +36,14 @@ export default class StatusController {
   private readonly SLACK_STATUS_RECONCILIATION_MS = positiveIntegerEnv(
     'SLACK_STATUS_RECONCILIATION_SECONDS',
     process.env.SLACK_STATUS_RECONCILIATION_SECONDS,
-    900
+    21600
   ) * 1000;
   private readonly TEAMS_HEARTBEAT_TIMEOUT_MS: number = (parseInt(`${process.env.TEAMS_HEARTBEAT_TIMEOUT_SECONDS || 90}`, 10) || 90) * 1000;
   private readonly slackEventsService: SlackEventsService | undefined;
 
   private clients: Map<string, Client> = new Map<string, Client>();
-  private lastSlackPollAt = 0;
+  private lastWorkPresencePollAt = 0;
+  private lastHomePollAt = 0;
   private nextWorkProfileRefreshAt = 0;
   
   // combinedStatus is required to be a module-level variable because it 
@@ -322,23 +323,54 @@ export default class StatusController {
     this.worker.postMessage({
       type: 'refresh',
       combinedStatus: this.combinedStatus,
-      refreshWorkProfile
+      refreshWorkProfile,
+      refreshWorkPresence: true,
+      refreshHome: true
     });
   }
 
 
   private scheduleSlackPoll() {
     const now = Date.now();
-    const intervalSeconds = this.slackPollingSchedule.getIntervalSeconds();
-    const intervalMs = intervalSeconds * 1000;
+    const workIntervalSeconds = this.slackPollingSchedule.getWorkIntervalSeconds();
+    const homeIntervalSeconds = this.slackPollingSchedule.getHomeIntervalSeconds();
+    const refreshWorkPresence = workIntervalSeconds > 0
+      && now - this.lastWorkPresencePollAt >= workIntervalSeconds * 1000;
+    const refreshHome = now - this.lastHomePollAt >= homeIntervalSeconds * 1000;
+    const socketConnected = this.slackEventsService?.isConnected === true;
+    const workProfileReconciliationDue = now >= this.nextWorkProfileRefreshAt;
+    const refreshWorkProfile = workProfileReconciliationDue
+      && (socketConnected || refreshWorkPresence);
 
-    if (now - this.lastSlackPollAt >= intervalMs) {
-      this.lastSlackPollAt = now;
-      this.refreshTeamsOverrideState();
-      this.tellWorkerToGetLatestSlackStatus();
+    if (refreshWorkPresence) {
+      this.lastWorkPresencePollAt = now;
+    }
+    if (refreshHome) {
+      this.lastHomePollAt = now;
+    }
+    if (refreshWorkProfile) {
+      this.nextWorkProfileRefreshAt = now + this.SLACK_STATUS_RECONCILIATION_MS;
     }
 
-    setTimeout(() => this.scheduleSlackPoll(), Math.min(intervalMs, 60000));
+    if (refreshWorkProfile || refreshWorkPresence || refreshHome) {
+      this.worker.postMessage({
+        type: 'refresh',
+        combinedStatus: this.combinedStatus,
+        refreshWorkProfile,
+        refreshWorkPresence,
+        refreshHome
+      });
+    }
+
+    this.refreshTeamsOverrideState();
+
+    const activeIntervals = [workIntervalSeconds, homeIntervalSeconds]
+      .filter(intervalSeconds => intervalSeconds > 0)
+      .map(intervalSeconds => intervalSeconds * 1000);
+    setTimeout(
+      () => this.scheduleSlackPoll(),
+      Math.min(60000, ...activeIntervals)
+    );
   }
 
 
