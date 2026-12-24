@@ -10,7 +10,7 @@ namespace NodeJS {
     SLACK_POLLING_END_TIME?: string
     SLACK_POLLING_TIMEZONE?: string
     SLACK_STATUS_RECONCILIATION_SECONDS?: string
-    SLACK_SIGNING_SECRET?: string
+    SLACK_APP_TOKEN?: string
     SLACK_USER_ID?: string
     OUT_OF_OFFICE_STATUS_REGEX?: string
     OUT_OF_OFFICE_MIN_HOURS?: number
@@ -22,10 +22,4 @@ namespace NodeJS {
     LOG_LEVEL?: string
   };
 
-}
-
-declare namespace Express {
-  interface Request {
-    rawBody?: Buffer;
-  }
 }

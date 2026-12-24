@@ -36,7 +36,7 @@ export default class StatusController {
   private readonly SLACK_STATUS_RECONCILIATION_MS = positiveIntegerEnv(
     'SLACK_STATUS_RECONCILIATION_SECONDS',
     process.env.SLACK_STATUS_RECONCILIATION_SECONDS,
-    21600
+    900
   ) * 1000;
   private readonly TEAMS_HEARTBEAT_TIMEOUT_MS: number = (parseInt(`${process.env.TEAMS_HEARTBEAT_TIMEOUT_SECONDS || 90}`, 10) || 90) * 1000;
   private readonly slackEventsService: SlackEventsService | undefined;
@@ -65,18 +65,28 @@ export default class StatusController {
     this.worker = worker;
     this.emojiService = emojiService;
 
-    const signingSecret = process.env.SLACK_SIGNING_SECRET || '';
+    const appToken = process.env.SLACK_APP_TOKEN || '';
     const userId = process.env.SLACK_USER_ID || '';
-    if (Boolean(signingSecret) !== Boolean(userId)) {
-      throw new Error('SLACK_SIGNING_SECRET and SLACK_USER_ID must both be configured to enable Slack Events API');
+    if (Boolean(appToken) !== Boolean(userId)) {
+      throw new Error('SLACK_APP_TOKEN and SLACK_USER_ID must both be configured to enable Socket Mode');
     }
-    this.slackEventsService = signingSecret && userId
-      ? new SlackEventsService(signingSecret, userId)
+    this.slackEventsService = appToken && userId
+      ? new SlackEventsService(
+          appToken,
+          userId,
+          profile => this.worker.postMessage({
+            type: 'work_profile_update',
+            combinedStatus: this.combinedStatus,
+            profile
+          }),
+          () => this.tellWorkerToGetLatestSlackStatus(true)
+        )
       : undefined;
 
     this.worker.on('message', (newCombinedStatus: CombinedStatus) => 
       this.processWorkerThreadMessage(newCombinedStatus));
   
+    this.slackEventsService?.start();
     this.scheduleSlackPoll();
     setInterval(() => this.pushStatusToAllClients(), 60000);
   }
@@ -268,42 +278,6 @@ export default class StatusController {
 
 
   /**
-   * Accept a Slack Events API request and apply changes to the configured work user.
-   */
-  public handleSlackEvents(request: Request, response: Response) {
-    if (!this.slackEventsService) {
-      return response.status(404).end();
-    }
-
-    try {
-      const result = this.slackEventsService.getResult(
-        request.rawBody,
-        request.get('x-slack-request-timestamp'),
-        request.get('x-slack-signature')
-      );
-
-      if (result.type === 'challenge') {
-        return response.status(200).json({ challenge: result.challenge });
-      }
-
-      if (result.type === 'work_profile_update') {
-        this.worker.postMessage({
-          type: 'work_profile_update',
-          combinedStatus: this.combinedStatus,
-          profile: result.profile
-        });
-      }
-
-      return response.status(200).end();
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      Logger.warn(`StatusController.handleSlackEvents(): rejected request: ${errorMessage}`);
-      return response.status(401).end();
-    }
-  }
-  
-
-  /**
    * Worker thread has a (potentially) new combined status
    * 
    * @param newCombinedStatus - The new combined status, which is passed as a
@@ -339,7 +313,7 @@ export default class StatusController {
   private tellWorkerToGetLatestSlackStatus(forceWorkProfileRefresh: boolean = false) {
     const now = Date.now();
     const refreshWorkProfile = forceWorkProfileRefresh
-      || !this.slackEventsService
+      || !this.slackEventsService?.isConnected
       || now >= this.nextWorkProfileRefreshAt;
     if (refreshWorkProfile) {
       this.nextWorkProfileRefreshAt = now + this.SLACK_STATUS_RECONCILIATION_MS;

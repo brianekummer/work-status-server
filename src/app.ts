@@ -31,13 +31,7 @@ app.engine('mst', mustacheExpress());
 app.set('view engine', 'mst');
 app.set('views', path.join(__dirname, '../views'));
 
-app.use(bodyParser.json({
-  verify: (request, _response, buffer) => {
-    if (request.url?.split('?')[0] === '/api/slack/events') {
-      Object.defineProperty(request, 'rawBody', { value: Buffer.from(buffer) });
-    }
-  }
-}));  // Must be before the router is used
+app.use(bodyParser.json());  // Must be before the router is used
 
 // Instantiate controllers and services
 const worker = new Worker(
