@@ -5,7 +5,6 @@ const { DateTime } = require('luxon');
 const SlackPollingSchedule = require('../dist/src/services/slack-polling-schedule').default;
 
 const settingNames = [
-  'SERVER_POLLING_SECONDS',
   'SLACK_POLLING_ACTIVE_SECONDS',
   'SLACK_POLLING_INACTIVE_SECONDS',
   'SLACK_WORK_POLLING_ACTIVE_SECONDS',

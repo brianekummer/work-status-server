@@ -1,6 +1,7 @@
 import { SocketModeClient } from '@slack/socket-mode';
 import Logger from './logger';
 import type { SlackProfile } from '../models/slack-status';
+import type { SlackAccountName } from '../models/slack-status-command';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -11,40 +12,41 @@ export default class SlackEventsService {
   public readonly client: SocketModeClient;
 
   constructor(
+    private readonly account: SlackAccountName,
     appToken: string,
     private readonly userId: string,
-    private readonly onProfile: (profile: SlackProfile) => void,
-    private readonly onConnected: () => void
+    private readonly onProfile: (account: SlackAccountName, profile: SlackProfile) => void,
+    private readonly onConnected: (account: SlackAccountName) => void
   ) {
     this.client = new SocketModeClient({ appToken });
 
     this.client.on('user_change', async ({ ack, event }) => {
       try {
         await ack();
-        const profile = this.getWorkProfile(event);
+        const profile = this.getTargetProfile(event);
         if (profile) {
-          this.onProfile(profile);
+          this.onProfile(this.account, profile);
         }
       } catch (error: unknown) {
-        Logger.error(`SlackEventsService, user_change failed: ${error}`);
+        Logger.error(`SlackEventsService ${this.account}, user_change failed: ${error}`);
       }
     });
 
     this.client.on('connected', () => {
       this.connected = true;
-      Logger.debug('Slack Socket Mode connected');
-      this.onConnected();
+      Logger.debug(`Slack Socket Mode connected for ${this.account}`);
+      this.onConnected(this.account);
     });
 
     for (const state of ['reconnecting', 'disconnecting', 'disconnected']) {
       this.client.on(state, () => {
         this.connected = false;
-        Logger.debug(`Slack Socket Mode ${state}`);
+        Logger.debug(`Slack Socket Mode ${this.account} ${state}`);
       });
     }
 
     this.client.on('error', (error: Error) => {
-      Logger.error(`Slack Socket Mode error: ${error.message}`);
+      Logger.error(`Slack Socket Mode ${this.account} error: ${error.message}`);
     });
   }
 
@@ -54,10 +56,10 @@ export default class SlackEventsService {
 
   public start(): void {
     this.client.start().catch((error: unknown) =>
-      Logger.error(`Slack Socket Mode failed to start, polling instead: ${error}`));
+      Logger.error(`Slack Socket Mode failed to start for ${this.account}, polling instead: ${error}`));
   }
 
-  private getWorkProfile(event: unknown): SlackProfile | undefined {
+  private getTargetProfile(event: unknown): SlackProfile | undefined {
     const user = isRecord(event) ? event.user : undefined;
     if (!isRecord(user) || user.id !== this.userId || !isRecord(user.profile)) {
       return undefined;

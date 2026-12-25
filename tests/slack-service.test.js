@@ -137,3 +137,84 @@ test('a home-account polling refresh still fetches profile and presence', async 
     }
   }
 });
+
+test('writes Slack status and presence through the configured account token', async () => {
+  const previousToken = process.env.SLACK_TOKEN_HOME;
+  const previousFetch = global.fetch;
+  const requests = [];
+
+  process.env.SLACK_TOKEN_HOME = 'test-home-token';
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({ ok: true })
+    };
+  };
+
+  try {
+    const service = new SlackService();
+    await service.setSlackStatus(
+      SlackService.ACCOUNTS.HOME,
+      { text: 'Meeting', emoji: ':spiral_calendar_pad:', expiration: 0 }
+    );
+    await service.setPresence(SlackService.ACCOUNTS.HOME, 'away');
+    const cachedStatus = await service.getSlackStatus(SlackService.ACCOUNTS.HOME, false, false);
+
+    assert.deepEqual(requests.map(request => request.url), [
+      'https://slack.com/api/users.profile.set',
+      'https://slack.com/api/users.setPresence'
+    ]);
+    assert.ok(requests.every(request => request.options.headers.Authorization === 'Bearer test-home-token'));
+    assert.deepEqual(JSON.parse(requests[0].options.body), {
+      profile: {
+        status_text: 'Meeting',
+        status_emoji: ':spiral_calendar_pad:',
+        status_expiration: 0
+      }
+    });
+    assert.deepEqual(JSON.parse(requests[1].options.body), { presence: 'away' });
+    assert.equal(cachedStatus.text, 'Meeting');
+    assert.equal(cachedStatus.presence, 'away');
+  } finally {
+    global.fetch = previousFetch;
+    if (previousToken === undefined) {
+      delete process.env.SLACK_TOKEN_HOME;
+    } else {
+      process.env.SLACK_TOKEN_HOME = previousToken;
+    }
+  }
+});
+
+test('rejects Slack API-level failures when setting status', async () => {
+  const previousToken = process.env.SLACK_TOKEN_WORK;
+  const previousFetch = global.fetch;
+
+  process.env.SLACK_TOKEN_WORK = 'test-token';
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    json: async () => ({ ok: false, error: 'missing_scope' })
+  });
+
+  try {
+    const service = new SlackService();
+    await assert.rejects(
+      service.setSlackStatus(
+        SlackService.ACCOUNTS.WORK,
+        { text: 'Meeting', emoji: ':spiral_calendar_pad:', expiration: 0 }
+      ),
+      /missing_scope/
+    );
+  } finally {
+    global.fetch = previousFetch;
+    if (previousToken === undefined) {
+      delete process.env.SLACK_TOKEN_WORK;
+    } else {
+      process.env.SLACK_TOKEN_WORK = previousToken;
+    }
+  }
+});

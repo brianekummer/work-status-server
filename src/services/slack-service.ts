@@ -1,9 +1,12 @@
 import Logger from './logger';
 import SlackStatus, { type SlackProfile } from '../models/slack-status';
+import {
+  type SlackPresence
+} from '../models/slack-status-command';
 import Utilities from '../utilities/utilities';
 
 
-enum ACCOUNTS {
+export enum ACCOUNTS {
   WORK = 0,
   HOME = 1
 }
@@ -57,7 +60,12 @@ export default class SlackService {
    * then an an object with empty values is returned.
    */
   public updateWorkProfile(profile: SlackProfile): void {
-    this.cachedProfiles[SlackService.ACCOUNTS.WORK] = profile;
+    this.updateProfile(SlackService.ACCOUNTS.WORK, profile);
+  }
+
+
+  public updateProfile(account: ACCOUNTS, profile: SlackProfile): void {
+    this.cachedProfiles[account] = profile;
   }
 
 
@@ -136,19 +144,78 @@ export default class SlackService {
    * @param account - The Slack account to set
    * @param slackStatus - The Slack status
    */
-  public setSlackStatus(account: ACCOUNTS, slackStatus: SlackStatus) {
-    fetch('https://slack.com/api/users.profile.set', {
+  public async setSlackStatus(account: ACCOUNTS, slackStatus: SlackStatus): Promise<void> {
+    const accountName = account === SlackService.ACCOUNTS.WORK ? 'WORK' : 'HOME';
+    const response = await this.querySlackApi(accountName, 'users.profile.set', `${accountName} profile update`, {
       method: 'POST',
-      headers: this.getHeaders(account),
-      body: `profile={'status_text': '${slackStatus.text}', 'status_emoji': '${slackStatus.emoji}', 'status_expiration': ${slackStatus.expiration}}`
-    })
-    .then(function(result) {
-      const resultString = JSON.stringify(result);
-      if (result.statusText == "OK") {
-        Logger.debug(`Successfully changed my Slack status to ${slackStatus.emoji} ${slackStatus.text} (expires ${slackStatus.expiration})`);
-      } else {
-        Logger.error(`SlackService/setSlackStatus(), Error changing my Slack status to ${slackStatus.emoji} ${slackStatus.text} (expires ${slackStatus.expiration}), and this error occurred:\n${resultString}`);
-      }
-    })
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${this.getRequiredToken(account)}`
+      },
+      body: JSON.stringify({
+        profile: {
+          status_text: slackStatus.text,
+          status_emoji: slackStatus.emoji,
+          status_expiration: slackStatus.expiration
+        }
+      })
+    });
+
+    await this.assertSlackSuccess(response, `${accountName} profile update`);
+    this.cachedProfiles[account] = {
+      ...this.cachedProfiles[account],
+      status_text: slackStatus.text,
+      status_emoji: slackStatus.emoji,
+      status_expiration: slackStatus.expiration
+    };
+    Logger.info(`Successfully changed ${accountName} Slack status to ${slackStatus.emoji} ${slackStatus.text}`);
+  }
+
+
+  public async setPresence(account: ACCOUNTS, presence: Exclude<SlackPresence, ''>): Promise<void> {
+    const accountName = account === SlackService.ACCOUNTS.WORK ? 'WORK' : 'HOME';
+    const response = await this.querySlackApi(accountName, 'users.setPresence', `${accountName} presence update`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${this.getRequiredToken(account)}`
+      },
+      body: JSON.stringify({ presence })
+    });
+
+    await this.assertSlackSuccess(response, `${accountName} presence update`);
+    if (presence === 'away') {
+      this.cachedPresences[account] = 'away';
+      return;
+    }
+
+    const status = await this.getSlackStatus(account, false, true);
+    if (status === SlackStatus.ERROR_STATUS) {
+      throw new Error(`Could not refresh ${accountName} presence after setting it to auto`);
+    }
+  }
+
+
+  private getRequiredToken(account: ACCOUNTS): string {
+    const token = this.SLACK_TOKENS[account];
+    if (!token) {
+      throw new Error(`No Slack token configured for ${account === SlackService.ACCOUNTS.WORK ? 'WORK' : 'HOME'}`);
+    }
+    return token;
+  }
+
+
+  private async assertSlackSuccess(response: Response, logLabel: string): Promise<void> {
+    if (!response.ok) {
+      throw new Error(`${logLabel} returned HTTP ${response.status} ${response.statusText}`);
+    }
+
+    const body: unknown = await response.json();
+    if (typeof body !== 'object' || body === null || !('ok' in body) || body.ok !== true) {
+      const error = typeof body === 'object' && body !== null && 'error' in body
+        ? String(body.error)
+        : 'invalid Slack response';
+      throw new Error(`${logLabel} failed: ${error}`);
+    }
   }
 }

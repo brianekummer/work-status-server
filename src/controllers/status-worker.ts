@@ -3,10 +3,16 @@ import { DateTime } from 'luxon';
 
 import CombinedStatus from '../models/combined-status';
 import Logger from '../services/logger';
-import SlackStatus, { type SlackProfile } from '../models/slack-status';
-import SlackService from '../services/slack-service';
+import SlackStatus from '../models/slack-status';
+import SlackService, { ACCOUNTS } from '../services/slack-service';
 import StatusCondition from '../models/status-condition';
 import StatusConditionService from '../services/status-condition-service';
+import type {
+  SlackAccountName,
+  SlackStatusCommand
+} from '../models/slack-status-command';
+import { getSlackStatusPreset } from '../models/slack-status-command';
+import type { StatusWorkerRequest } from '../models/status-worker-message';
 
 
 /**
@@ -26,17 +32,6 @@ const OUT_OF_OFFICE_MIN_HOURS = process.env.OUT_OF_OFFICE_MIN_HOURS || 9999; // 
 const slackService = new SlackService();
 const statusConditionService = new StatusConditionService(workerData.statusConditionsFilename);
 
-type WorkerRequest =
-  | {
-      type: 'refresh';
-      combinedStatus: CombinedStatus;
-      refreshWorkProfile: boolean;
-      refreshWorkPresence: boolean;
-      refreshHome: boolean;
-    }
-  | { type: 'work_profile_update'; combinedStatus: CombinedStatus; profile: SlackProfile };
-
-
 /**
  * The main thread sent the current combined status and is requesting
  * the new combined status be calculated and sent back
@@ -46,20 +41,66 @@ type WorkerRequest =
  *                            JavaScript class, so we must convert it so
  *                            we can later use its methods
  */
-parentPort!.on('message', (request: WorkerRequest) => {
+parentPort!.on('message', (request: StatusWorkerRequest) => {
+  void handleWorkerRequest(request);
+});
+
+
+async function handleWorkerRequest(request: StatusWorkerRequest): Promise<void> {
   const oldCombinedStatus = CombinedStatus.fromJsonObject(request.combinedStatus);
   const refreshWorkProfile = request.type === 'refresh' && request.refreshWorkProfile;
   const refreshWorkPresence = request.type === 'refresh' && request.refreshWorkPresence;
-  const refreshHome = request.type === 'refresh' && request.refreshHome;
+  const refreshHomeProfile = request.type === 'refresh' && request.refreshHomeProfile;
+  const refreshHomePresence = request.type === 'refresh' && request.refreshHomePresence;
+  let errors: string[] = [];
 
-  if (request.type === 'work_profile_update') {
-    slackService.updateWorkProfile(request.profile);
+  if (request.type === 'profile_update') {
+    slackService.updateProfile(getSlackAccount(request.account), request.profile);
+  } else if (request.type === 'set_slack_status') {
+    errors = await setSlackStatus(request);
   }
 
-  getLatestStatus(oldCombinedStatus, refreshWorkProfile, refreshWorkPresence, refreshHome)
-  .then((newCombinedStatus: CombinedStatus) => 
-    parentPort!.postMessage(newCombinedStatus));
-});
+  const newCombinedStatus = await getLatestStatus(
+    oldCombinedStatus,
+    refreshWorkProfile,
+    refreshWorkPresence,
+    refreshHomeProfile,
+    refreshHomePresence
+  );
+  parentPort!.postMessage({ type: 'status_update', combinedStatus: newCombinedStatus });
+
+  if (request.type === 'set_slack_status') {
+    parentPort!.postMessage({
+      type: 'slack_status_result',
+      requestId: request.requestId,
+      errors
+    });
+  }
+}
+
+
+function getSlackAccount(account: SlackAccountName): ACCOUNTS {
+  return account === 'WORK' ? SlackService.ACCOUNTS.WORK : SlackService.ACCOUNTS.HOME;
+}
+
+
+async function setSlackStatus(request: SlackStatusCommand): Promise<string[]> {
+  const errors: string[] = [];
+  await Promise.all(request.accounts.map(async account => {
+    try {
+      const slackAccount = getSlackAccount(account);
+      await slackService.setSlackStatus(slackAccount, getSlackStatusPreset(request.statusKey));
+      if (request.presence) {
+        await slackService.setPresence(slackAccount, request.presence);
+      }
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      Logger.error(`status-worker.setSlackStatus(), ${account} update failed: ${errorMessage}`);
+      errors.push(`${account}: ${errorMessage}`);
+    }
+  }));
+  return errors;
+}
 
 
 /**
@@ -95,14 +136,15 @@ function getLatestStatus(
   oldCombinedStatus: CombinedStatus,
   refreshWorkProfile: boolean,
   refreshWorkPresence: boolean,
-  refreshHome: boolean
+  refreshHomeProfile: boolean,
+  refreshHomePresence: boolean
 ): Promise<CombinedStatus> {
   return Promise.resolve(
     Promise.all([
       slackService.getSlackStatus(SlackService.ACCOUNTS.WORK, refreshWorkProfile, refreshWorkPresence),
-      slackService.getSlackStatus(SlackService.ACCOUNTS.HOME, refreshHome, refreshHome)
+      slackService.getSlackStatus(SlackService.ACCOUNTS.HOME, refreshHomeProfile, refreshHomePresence)
     ])
-    .then(statuses => {
+    .then(async statuses => {
       // Statuses are returned in the same order they were called in Promises.all() 
       const [ workSlackStatus, homeSlackStatus ] = statuses;
 
@@ -129,9 +171,14 @@ function getLatestStatus(
         //   - It's a little more clear to my co-workers on Slack
         if (isStatusOutOfOfficeForPto(workSlackStatus, updatedCombinedStatus.status.statusStartTime, OUT_OF_OFFICE_MIN_HOURS)) {
           Logger.debug(`status-worker.getLatestStatus(), changing Out Of Office status to PTO`);
-          slackService.setSlackStatus(
-            SlackService.ACCOUNTS.WORK,
-            new SlackStatus(SlackStatus.EMOJI.VACATION, 'PTO', workSlackStatus.expiration));
+          try {
+            await slackService.setSlackStatus(
+              SlackService.ACCOUNTS.WORK,
+              new SlackStatus(SlackStatus.EMOJI.VACATION, 'PTO', workSlackStatus.expiration));
+          } catch (error: unknown) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            Logger.error(`status-worker.getLatestStatus(), failed to update Slack PTO status: ${errorMessage}`);
+          }
         }
           
         return updatedCombinedStatus;

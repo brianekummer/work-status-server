@@ -1,9 +1,13 @@
 namespace NodeJS {
   interface ProcessEnv {
     FONT_AWESOME_ACCOUNT_ID: string
+    SLACK_USER_ID_WORK?: string
     SLACK_TOKEN_WORK: string
+    SLACK_APP_TOKEN_WORK?: string
+    SLACK_USER_ID_HOME?: string
     SLACK_TOKEN_HOME?: string
-    SERVER_POLLING_SECONDS?: string
+    SLACK_APP_TOKEN_HOME?: string
+
     SLACK_POLLING_ACTIVE_SECONDS?: string
     SLACK_POLLING_INACTIVE_SECONDS?: string
     SLACK_WORK_POLLING_ACTIVE_SECONDS?: string
@@ -12,15 +16,15 @@ namespace NodeJS {
     SLACK_POLLING_END_TIME?: string
     SLACK_POLLING_TIMEZONE?: string
     SLACK_STATUS_RECONCILIATION_SECONDS?: string
-    SLACK_APP_TOKEN?: string
-    SLACK_USER_ID?: string
+
     OUT_OF_OFFICE_STATUS_REGEX?: string
     OUT_OF_OFFICE_MIN_HOURS?: number
-    TURN_MONITOR_ON_URL?: string
     HOME_ASSISTANT_BASE_URL?: string
     HOME_ASSISTANT_TOKEN?: string
-    TEAMS_CALLBACK_SECRET?: string
+
     TEAMS_HEARTBEAT_TIMEOUT_SECONDS?: number
+
+    WORK_STATUS_CALLBACK_SECRET?: string
     LOG_LEVEL?: string
   };
 

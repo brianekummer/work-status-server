@@ -1,6 +1,8 @@
 ## Overview
 
-This project serves the work-status display pages and combines Slack-derived status with Home Assistant updates. It also supports a Teams call heartbeat integration so a laptop helper can notify the server when a Teams meeting is active. This Teams integration is benefitical to keep displaying a status of "Meeting" in cases where a scheduled meeting runs long and my Slack status has changed back to "Working". 
+This project serves the work-status display pages and combines Slack-derived status with Home Assistant updates. AHK sends allowlisted Slack status commands and Teams call heartbeats to this server; Slack user tokens and Slack API calls stay server-side.
+
+The Teams heartbeat integration keeps displaying "Meeting" when a Teams meeting runs long and Slack status changes back to "Working". AHK detects Teams windows only on the work laptop and reports the call state to this service.
 
 ### Teams integration
 
@@ -10,7 +12,7 @@ The service exposes an endpoint at `/api/teams-call` that accepts a JSON body li
 {"inCall": true}
 ```
 
-When the endpoint receives a heartbeat, the server marks the Teams override as active and displays a meeting-style status until the heartbeat stops arriving or expires. The endpoint is protected by the `TEAMS_CALLBACK_SECRET` token when that environment variable is configured.
+When the endpoint receives a heartbeat, the server marks the Teams override as active and displays a meeting-style status until the heartbeat stops arriving or expires. The endpoint is protected by `WORK_STATUS_CALLBACK_SECRET` when configured. The Slack status endpoint requires this secret and returns `503` if it is not set.
 
 A companion AutoHotkey (AHK) script in the user's local automation project sends the Teams call state to this service. That script is the source of the heartbeat traffic into this server.
 
@@ -19,7 +21,7 @@ This is the server-side part of my work-from-home status indicator project that 
 My repo [`work-status-android`](https://github.com/brianekummer/work-status-android) contains the very simple Android app that runs on my Android phones.
 
 ## App Features
-- It combines Slack status and presence from my work and home accounts to choose what to display on the phones. Work-account profile changes can arrive through Slack Socket Mode; presence and the optional home account are polled on a configurable schedule.
+- It combines Slack status and presence from my work and home accounts to choose what to display on the phones. Profile changes can arrive through account-specific Slack Socket Mode connections; presence is polled on a configurable schedule.
     - This mapping of status/presence is stored in a csv file
     - It has a webhook that Home Assistant calls with updates. This means there is no polling of Home Assistant.
 - I have two phones- one outside of my office and another on my office desk
@@ -45,15 +47,16 @@ You need to define an app in Slack to get a security token which you can use to 
 - First sign up for the Slack developer program at https://api.slack.com/docs/developer-sandbox
 - Go to https://api.slack.com/apps to define your app
 - On the left toolbar, under Features, is the "OAuth & Permissions" section
-    - Scroll down to the "User Token Scopes" section and add you need `users.profile:read` (to get your status) and `users:read` (to get your presence)
+    - Add user token scopes `users.profile:read`, `users:read`, `users.profile:write`, and `users:write` for status reads, presence reads, and server-owned updates.
     - At some point you'll get your "OAuth Tokens" at the top of the page - that's your security token
     - Click the "Install to xxxxx" button to install it into the Slack workspace and make it active
 
 ## Technical Details
 - General strategy
     - The mappings of status/presence for work and home are stored in the file `status-conditions.csv`, which is read upon startup, and a watcher re-reads whenever it changes. This avoids the need to restart the application for those changes to take effect.
-    - Work-account presence and home-account status/presence are polled on separate configurable schedules. By default, work presence is checked every two minutes during weekday active hours and not on a schedule outside those hours; home polling keeps its existing 30-second/5-minute cadence.
-    - When Slack Socket Mode is configured, work-account profile status changes arrive through `user_change` events; a slower reconciliation poll recovers from missed events
+    - Work-account and home-account presence are polled on separate configurable schedules. By default, work presence is checked every two minutes during weekday active hours and not on a schedule outside those hours; home presence keeps its existing 30-second/5-minute cadence.
+    - Work and Home profile changes can each arrive through their account's `user_change` Socket Mode connection; a slower reconciliation poll recovers from missed events.
+    - AHK sends an allowlisted status key, target account list, and optional presence to `/update-slack-status`. The server validates the command and performs the Slack API writes. AHK does not hold Slack user tokens or format Slack API requests. Move any custom `SLACK_STATUS_*` values from AHK to the server environment.
     - `StatusController` pushes updates and keepalives to clients using Server Sent Events (SSE)
     - Font AwesomeAdd comment
        - Font Awesome is used to display the icon denoting heating/cooling/fan on the desk page
@@ -67,13 +70,11 @@ You need to define an app in Slack to get a security token which you can use to 
     - The wall and desk phones make a call to /api/status-updates to initiate getting status updates streamed to them
     - Slack profile change events arrive over a Socket Mode WebSocket
     - The webhook that Home Assistant calls is /api/home-assistant-update
-    - I set my Slack statuses on my work laptop and home computer using an automation tool that makes HTTP POST calls to Slack's API (such as https://slack.com/api/users.profile.set and https://slack.com/api/users.setPresence). The `/api/updated-slack-status` callback requests an immediate refresh.
-    ', (request: Request, response: Response) => statusController.startStreamingStatusUpdates(request, response));
-  router.post('/api/updated-slack-status', (request: Request, response: Response) => statusController.updatedSlackStatus(response));
+    - AHK sets Slack status through the authenticated `/update-slack-status` endpoint. Successful commands update the worker's cached profile/presence; Socket Mode events and scheduled polling maintain the display.
 - Slack Socket Mode setup
-    - In your Slack app, subscribe to the workspace `user_change` event and grant the `users:read` scope. The event includes a user's custom status fields; presence still needs to be queried ([Slack event docs](https://docs.slack.dev/reference/events/user_change), [status and presence docs](https://docs.slack.dev/apis/web-api/user-presence-and-status)).
-    - Enable Socket Mode in your Slack app. No Request URL or public endpoint is needed.
-    - Create an app-level token (`xapp-`) with the `connections:write` scope, then set it as `SLACK_APP_TOKEN` along with `SLACK_USER_ID` for your work account. Events for other users are ignored.
+    - Configure each Slack workspace/account's app independently: subscribe to `user_change`, enable Socket Mode, and create an app-level token (`xapp-`) with `connections:write`. Events include status fields but not presence; presence still needs to be queried ([Slack event docs](https://docs.slack.dev/reference/events/user_change), [status and presence docs](https://docs.slack.dev/apis/web-api/user-presence-and-status)).
+    - Work uses `SLACK_APP_TOKEN_WORK` and `SLACK_USER_ID_WORK`; Home uses `SLACK_APP_TOKEN_HOME` and `SLACK_USER_ID_HOME`. Each connection filters to its configured user ID.
+    - Configure `WORK_STATUS_CALLBACK_SECRET` on the server and the same value as `AHK_WORK_STATUS_SERVER_SECRET` in AHK. This shared secret protects both AHK callbacks.
 
 - NPM packages
     - `body-parser`, for parsing the body of the webhook data from Home Assistant
@@ -97,14 +98,17 @@ You need to define an app in Slack to get a security token which you can use to 
     - `SLACK_TOKEN_HOME`, is the Slack security token for my home account, optional
     - `SLACK_WORK_POLLING_ACTIVE_SECONDS`, work-account presence polling interval on weekdays during active hours; defaults to 120 seconds
     - `SLACK_WORK_POLLING_INACTIVE_SECONDS`, work-account polling interval overnight and on weekends; defaults to 0 (disabled)
-    - `SLACK_POLLING_ACTIVE_SECONDS`, home-account profile/presence polling interval on weekdays during active hours; defaults to 30 seconds
-    - `SLACK_POLLING_INACTIVE_SECONDS`, home-account profile/presence polling interval overnight and on weekends; defaults to 300 seconds
+    - `SLACK_POLLING_ACTIVE_SECONDS`, home-account polling interval on weekdays during active hours; defaults to 30 seconds. If Home Socket Mode is disconnected, profile and presence are both polled at this interval.
+    - `SLACK_POLLING_INACTIVE_SECONDS`, home-account polling interval overnight and on weekends; defaults to 300 seconds. If Home Socket Mode is disconnected, profile and presence are both polled at this interval when polling is enabled.
     - `SLACK_POLLING_START_TIME`, weekday active-hours start in `HH:mm` local time; defaults to `07:00`
     - `SLACK_POLLING_END_TIME`, weekday active-hours end in `HH:mm` local time; defaults to `19:00`
     - `SLACK_POLLING_TIMEZONE`, optional IANA timezone for the schedule; defaults to the server's local timezone
-    - `SLACK_STATUS_RECONCILIATION_SECONDS`, how often to re-fetch the work profile while Socket Mode is connected; defaults to 21600 seconds (6 hours)
-    - `SLACK_APP_TOKEN` and `SLACK_USER_ID`, both required to enable Socket Mode profile events. Profile reconciliation also runs every six hours; reconnects and explicit refreshes trigger an immediate profile fetch.
-    - `SERVER_POLLING_SECONDS`, legacy fallback for `SLACK_POLLING_ACTIVE_SECONDS`; defaults to 30 seconds
+    - `SLACK_STATUS_RECONCILIATION_SECONDS`, how often to re-fetch each connected Socket Mode account's profile; defaults to 21600 seconds (6 hours)
+    - `SLACK_APP_TOKEN_WORK` and `SLACK_USER_ID_WORK`, both required to enable Work Socket Mode profile events.
+    - `SLACK_APP_TOKEN_HOME` and `SLACK_USER_ID_HOME`, both required to enable Home Socket Mode profile events.
+    - `WORK_STATUS_CALLBACK_SECRET`, required to authorize AHK status commands and also used to protect Teams callbacks when configured.
+    - `SLACK_TOKEN_WORK` and optional `SLACK_TOKEN_HOME` need `users.profile:read`, `users:read`, `users.profile:write`, and `users:write` scopes.
+    - Profile reconciliation defaults to every six hours; reconnects and explicit refreshes trigger an immediate profile fetch.
     - `LOG_LEVEL`, is the logging level- code uses `ERROR`|`INFO`|`DEBUG`
 
 ## Technical Oddities/Issues

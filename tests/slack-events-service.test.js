@@ -6,7 +6,7 @@ const SlackEventsService = require('../dist/src/services/slack-events-service').
 test('acks user_change and forwards only the configured user profile', async () => {
   const profiles = [];
   let acks = 0;
-  const service = new SlackEventsService('xapp-test', 'U_WORK', profile => profiles.push(profile), () => {});
+  const service = new SlackEventsService('WORK', 'xapp-test', 'U_WORK', (account, profile) => profiles.push({ account, profile }), () => {});
   const ack = async () => { acks++; };
 
   service.client.emit('user_change', {
@@ -30,13 +30,14 @@ test('acks user_change and forwards only the configured user profile', async () 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(acks, 2);
   assert.equal(profiles.length, 1);
-  assert.equal(profiles[0].status_text, 'Lunch');
-  assert.equal(profiles[0].status_emoji, ':sandwich:');
+  assert.equal(profiles[0].account, 'WORK');
+  assert.equal(profiles[0].profile.status_text, 'Lunch');
+  assert.equal(profiles[0].profile.status_emoji, ':sandwich:');
 });
 
 test('tracks connection state and catches up on each connection', () => {
   let catchUps = 0;
-  const service = new SlackEventsService('xapp-test', 'U_WORK', () => {}, () => catchUps++);
+  const service = new SlackEventsService('HOME', 'xapp-test', 'U_HOME', () => {}, () => catchUps++);
 
   service.client.emit('connected');
   assert.equal(service.isConnected, true);

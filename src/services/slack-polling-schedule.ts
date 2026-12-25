@@ -46,10 +46,9 @@ export default class SlackPollingSchedule {
   private readonly timezone: string;
 
   constructor() {
-    const legacyHomeInterval = process.env.SERVER_POLLING_SECONDS;
     this.homeActiveIntervalSeconds = readPositiveInteger(
       'SLACK_POLLING_ACTIVE_SECONDS',
-      process.env.SLACK_POLLING_ACTIVE_SECONDS || legacyHomeInterval,
+      process.env.SLACK_POLLING_ACTIVE_SECONDS,
       30
     );
     this.homeInactiveIntervalSeconds = readPositiveInteger(

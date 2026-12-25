@@ -1,10 +1,17 @@
 import { DateTime } from 'luxon';
 import { Request, Response } from 'express';
 import { Worker } from 'worker_threads';
-import { randomUUID }from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 
 import Client from '../models/client';
 import CombinedStatus from '../models/combined-status';
+import type { StatusWorkerResponse } from '../models/status-worker-message';
+import {
+  isSlackAccountName,
+  isSlackStatusKey,
+  type SlackAccountName,
+  type SlackStatusCommand
+} from '../models/slack-status-command';
 import EmojiService from '../services/emoji-service';
 import Logger from '../services/logger';
 import SlackEventsService from '../services/slack-events-service';
@@ -17,6 +24,33 @@ function positiveIntegerEnv(name: string, value: string | undefined, defaultValu
     throw new Error(`${name} must be a positive integer`);
   }
   return parsedValue;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function parseSlackStatusCommand(body: unknown): SlackStatusCommand | undefined {
+  if (!isRecord(body) || !Array.isArray(body.accounts) || body.accounts.length === 0) {
+    return undefined;
+  }
+
+  if (!body.accounts.every(isSlackAccountName)
+    || new Set(body.accounts).size !== body.accounts.length
+    || !isSlackStatusKey(body.statusKey)) {
+    return undefined;
+  }
+
+  const presence = body.presence === undefined ? '' : body.presence;
+  if (presence !== '' && presence !== 'auto' && presence !== 'away') {
+    return undefined;
+  }
+
+  return {
+    accounts: body.accounts,
+    statusKey: body.statusKey,
+    presence
+  };
 }
 
 
@@ -39,12 +73,17 @@ export default class StatusController {
     21600
   ) * 1000;
   private readonly TEAMS_HEARTBEAT_TIMEOUT_MS: number = (parseInt(`${process.env.TEAMS_HEARTBEAT_TIMEOUT_SECONDS || 90}`, 10) || 90) * 1000;
-  private readonly slackEventsService: SlackEventsService | undefined;
+  private readonly slackEventsServices: Partial<Record<SlackAccountName, SlackEventsService>> = {};
+  private readonly pendingSlackStatusRequests = new Map<string, {
+    resolve: (errors: string[]) => void;
+    timeout: NodeJS.Timeout;
+  }>();
 
   private clients: Map<string, Client> = new Map<string, Client>();
   private lastWorkPresencePollAt = 0;
   private lastHomePollAt = 0;
   private nextWorkProfileRefreshAt = 0;
+  private nextHomeProfileRefreshAt = 0;
   
   // combinedStatus is required to be a module-level variable because it 
   // contains slack.statusStartTime. This does not come from Slack and is 
@@ -66,28 +105,49 @@ export default class StatusController {
     this.worker = worker;
     this.emojiService = emojiService;
 
-    const appToken = process.env.SLACK_APP_TOKEN || '';
-    const userId = process.env.SLACK_USER_ID || '';
-    if (Boolean(appToken) !== Boolean(userId)) {
-      throw new Error('SLACK_APP_TOKEN and SLACK_USER_ID must both be configured to enable Socket Mode');
-    }
-    this.slackEventsService = appToken && userId
-      ? new SlackEventsService(
-          appToken,
-          userId,
-          profile => this.worker.postMessage({
-            type: 'work_profile_update',
-            combinedStatus: this.combinedStatus,
-            profile
-          }),
-          () => this.tellWorkerToGetLatestSlackStatus(true)
-        )
-      : undefined;
+    const eventConfigurations: Array<{
+      account: SlackAccountName;
+      appToken: string;
+      userId: string;
+    }> = [
+      {
+        account: 'WORK',
+        appToken: process.env.SLACK_APP_TOKEN_WORK || '',
+        userId: process.env.SLACK_USER_ID_WORK || ''
+      },
+      {
+        account: 'HOME',
+        appToken: process.env.SLACK_APP_TOKEN_HOME || '',
+        userId: process.env.SLACK_USER_ID_HOME || ''
+      }
+    ];
 
-    this.worker.on('message', (newCombinedStatus: CombinedStatus) => 
-      this.processWorkerThreadMessage(newCombinedStatus));
+    for (const configuration of eventConfigurations) {
+      if (Boolean(configuration.appToken) !== Boolean(configuration.userId)) {
+        throw new Error(`Slack app token and user ID must both be configured for ${configuration.account} Socket Mode`);
+      }
+      if (!configuration.appToken || !configuration.userId) {
+        continue;
+      }
+
+      this.slackEventsServices[configuration.account] = new SlackEventsService(
+        configuration.account,
+        configuration.appToken,
+        configuration.userId,
+        (account, profile) => this.worker.postMessage({
+          type: 'profile_update',
+          combinedStatus: this.combinedStatus,
+          account,
+          profile
+        }),
+        account => this.tellWorkerToGetLatestSlackStatus([account])
+      );
+    }
+
+    this.worker.on('message', (message: StatusWorkerResponse) =>
+      this.processWorkerThreadMessage(message));
   
-    this.slackEventsService?.start();
+    Object.values(this.slackEventsServices).forEach(service => service?.start());
     this.scheduleSlackPoll();
     setInterval(() => this.pushStatusToAllClients(), 60000);
   }
@@ -165,7 +225,7 @@ export default class StatusController {
    * Handle a Teams heartbeat from the laptop helper.
    */
   public handleTeamsCall(request: Request, response: Response) {
-    const secret = process.env.TEAMS_CALLBACK_SECRET || '';
+    const secret = process.env.WORK_STATUS_CALLBACK_SECRET || '';
     const token = (request.get('X-Auth-Token') || request.get('x-auth-token') || '');
 
     if (secret && token !== secret) {
@@ -255,26 +315,65 @@ export default class StatusController {
 
 
   /**
-   * User called this endpoint to notify that they updated their Slack status and that
-   * we should immediately get that new status and push it to the clients
-   * 
-   * @param response - The HTTP response
+   * Apply an authenticated Slack status command and report its result.
    */
-  public updatedSlackStatus(response: Response) {
-    Logger.debug(`StatusController.updatedStatus(), checking for updates`);
-    this.tellWorkerToGetLatestSlackStatus(true);
+  public async setSlackStatus(request: Request, response: Response) {
+    if (!this.authorizeSlackStatusUpdate(request, response)) {
+      return;
+    }
 
-    Logger.debug(`StatusController.updatedSlackStatus(), turning screen on, combinedStatus.status = ${JSON.stringify(this.combinedStatus.status)}`);
+    const command = parseSlackStatusCommand(request.body);
+    if (!command) {
+      return response.status(400).json({ error: 'Invalid Slack status command' });
+    }
 
-    // TODO- if the status is blank, don't turn the screen on. But at this point in the code,
-    // the worker hasn't yet updated this.combinedStatus. So I need to wait until after the worker
-    // has done its job.
-    // HOWEVER, for now this is ok because my office exit script is waiting 30 seconds or so,
-    // which lets this change my status to blank, which keeps the screen on, and then the office
-    // script turns the screen off.
+    const requestId = randomUUID();
+    const errors = await new Promise<string[]>(resolve => {
+      const timeout = setTimeout(() => {
+        this.pendingSlackStatusRequests.delete(requestId);
+        resolve(['The Slack status update timed out']);
+      }, 20000);
+
+      this.pendingSlackStatusRequests.set(requestId, { resolve, timeout });
+      this.worker.postMessage({
+        type: 'set_slack_status',
+        requestId,
+        combinedStatus: this.combinedStatus,
+        ...command
+      });
+    });
+
     this.turnScreenOn();
+    if (errors.length > 0) {
+      Logger.error(`StatusController.setSlackStatus(), Slack update failed: ${errors.join('; ')}`);
+      return response.status(502).json({ errors });
+    }
 
-    response.status(200).end();
+    return response.status(200).json({ ok: true });
+  }
+
+
+  private authorizeSlackStatusUpdate(request: Request, response: Response): boolean {
+    const expectedToken = process.env.WORK_STATUS_CALLBACK_SECRET || '';
+    const suppliedToken = request.get('X-Auth-Token') || '';
+
+    if (!expectedToken) {
+      Logger.error('StatusController.setSlackStatus(): no callback secret is configured');
+      response.status(503).json({ error: 'Status updates are not configured' });
+      return false;
+    }
+
+    const expectedBytes = Buffer.from(expectedToken);
+    const suppliedBytes = Buffer.from(suppliedToken);
+    const isAuthorized = expectedBytes.length === suppliedBytes.length
+      && timingSafeEqual(expectedBytes, suppliedBytes);
+    if (!isAuthorized) {
+      Logger.warn('StatusController.setSlackStatus(): unauthorized callback');
+      response.status(401).end();
+      return false;
+    }
+
+    return true;
   }
 
 
@@ -285,8 +384,18 @@ export default class StatusController {
    *                            plain JSON object that needs converted to a real
    *                            CombinedStatus object
    */
-  private processWorkerThreadMessage(newCombinedStatus: CombinedStatus) {
-    newCombinedStatus = CombinedStatus.fromJsonObject(newCombinedStatus);
+  private processWorkerThreadMessage(message: StatusWorkerResponse) {
+    if (message.type === 'slack_status_result') {
+      const pendingRequest = this.pendingSlackStatusRequests.get(message.requestId);
+      if (pendingRequest) {
+        clearTimeout(pendingRequest.timeout);
+        this.pendingSlackStatusRequests.delete(message.requestId);
+        pendingRequest.resolve(message.errors);
+      }
+      return;
+    }
+
+    const newCombinedStatus = CombinedStatus.fromJsonObject(message.combinedStatus);
 
     const timeExceeded = this.combinedStatus.lastUpdatedDateTime.diffNow('seconds').seconds < -60;
     const statusChanged = !this.combinedStatus.equals(newCombinedStatus);
@@ -311,13 +420,24 @@ export default class StatusController {
    * Tell the worker thread to go get the latest Slack status, instead of 
    * waiting for the polling to happen
    */
-  private tellWorkerToGetLatestSlackStatus(forceWorkProfileRefresh: boolean = false) {
+  private isSlackSocketConnected(account: SlackAccountName): boolean {
+    return this.slackEventsServices[account]?.isConnected === true;
+  }
+
+
+  private tellWorkerToGetLatestSlackStatus(forceProfileAccounts: SlackAccountName[] = []) {
     const now = Date.now();
-    const refreshWorkProfile = forceWorkProfileRefresh
-      || !this.slackEventsService?.isConnected
+    const refreshWorkProfile = forceProfileAccounts.includes('WORK')
+      || !this.isSlackSocketConnected('WORK')
       || now >= this.nextWorkProfileRefreshAt;
+    const refreshHomeProfile = forceProfileAccounts.includes('HOME')
+      || !this.isSlackSocketConnected('HOME')
+      || now >= this.nextHomeProfileRefreshAt;
     if (refreshWorkProfile) {
       this.nextWorkProfileRefreshAt = now + this.SLACK_STATUS_RECONCILIATION_MS;
+    }
+    if (refreshHomeProfile) {
+      this.nextHomeProfileRefreshAt = now + this.SLACK_STATUS_RECONCILIATION_MS;
     }
 
     this.worker.postMessage({
@@ -325,7 +445,8 @@ export default class StatusController {
       combinedStatus: this.combinedStatus,
       refreshWorkProfile,
       refreshWorkPresence: true,
-      refreshHome: true
+      refreshHomeProfile,
+      refreshHomePresence: true
     });
   }
 
@@ -336,29 +457,36 @@ export default class StatusController {
     const homeIntervalSeconds = this.slackPollingSchedule.getHomeIntervalSeconds();
     const refreshWorkPresence = workIntervalSeconds > 0
       && now - this.lastWorkPresencePollAt >= workIntervalSeconds * 1000;
-    const refreshHome = now - this.lastHomePollAt >= homeIntervalSeconds * 1000;
-    const socketConnected = this.slackEventsService?.isConnected === true;
+    const refreshHomePresence = now - this.lastHomePollAt >= homeIntervalSeconds * 1000;
     const workProfileReconciliationDue = now >= this.nextWorkProfileRefreshAt;
+    const homeProfileReconciliationDue = now >= this.nextHomeProfileRefreshAt;
     const refreshWorkProfile = workProfileReconciliationDue
-      && (socketConnected || refreshWorkPresence);
+      && (this.isSlackSocketConnected('WORK') || refreshWorkPresence);
+    const refreshHomeProfile = homeProfileReconciliationDue
+      && (this.isSlackSocketConnected('HOME') || refreshHomePresence);
 
     if (refreshWorkPresence) {
       this.lastWorkPresencePollAt = now;
     }
-    if (refreshHome) {
+    if (refreshHomePresence) {
       this.lastHomePollAt = now;
     }
     if (refreshWorkProfile) {
       this.nextWorkProfileRefreshAt = now + this.SLACK_STATUS_RECONCILIATION_MS;
     }
 
-    if (refreshWorkProfile || refreshWorkPresence || refreshHome) {
+    if (refreshHomeProfile) {
+      this.nextHomeProfileRefreshAt = now + this.SLACK_STATUS_RECONCILIATION_MS;
+    }
+
+    if (refreshWorkProfile || refreshWorkPresence || refreshHomeProfile || refreshHomePresence) {
       this.worker.postMessage({
         type: 'refresh',
         combinedStatus: this.combinedStatus,
         refreshWorkProfile,
         refreshWorkPresence,
-        refreshHome
+        refreshHomeProfile,
+        refreshHomePresence
       });
     }
 
