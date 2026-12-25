@@ -5,8 +5,8 @@ const { DateTime } = require('luxon');
 const SlackPollingSchedule = require('../dist/src/services/slack-polling-schedule').default;
 
 const settingNames = [
-  'SLACK_POLLING_ACTIVE_SECONDS',
-  'SLACK_POLLING_INACTIVE_SECONDS',
+  'SLACK_HOME_POLLING_ACTIVE_SECONDS',
+  'SLACK_HOME_POLLING_INACTIVE_SECONDS',
   'SLACK_WORK_POLLING_ACTIVE_SECONDS',
   'SLACK_WORK_POLLING_INACTIVE_SECONDS',
   'SLACK_POLLING_START_TIME',
@@ -36,8 +36,8 @@ function withSettings(settings, callback) {
 
 test('work and home accounts use independent intervals within configured work hours', () => {
   withSettings({
-    SLACK_POLLING_ACTIVE_SECONDS: '45',
-    SLACK_POLLING_INACTIVE_SECONDS: '300',
+    SLACK_HOME_POLLING_ACTIVE_SECONDS: '45',
+    SLACK_HOME_POLLING_INACTIVE_SECONDS: '300',
     SLACK_WORK_POLLING_ACTIVE_SECONDS: '120',
     SLACK_WORK_POLLING_INACTIVE_SECONDS: '0',
     SLACK_POLLING_START_TIME: '07:00',

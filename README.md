@@ -98,8 +98,8 @@ You need to define an app in Slack to get a security token which you can use to 
     - `SLACK_TOKEN_HOME`, is the Slack security token for my home account, optional
     - `SLACK_WORK_POLLING_ACTIVE_SECONDS`, work-account presence polling interval on weekdays during active hours; defaults to 120 seconds
     - `SLACK_WORK_POLLING_INACTIVE_SECONDS`, work-account polling interval overnight and on weekends; defaults to 0 (disabled)
-    - `SLACK_POLLING_ACTIVE_SECONDS`, home-account polling interval on weekdays during active hours; defaults to 30 seconds. If Home Socket Mode is disconnected, profile and presence are both polled at this interval.
-    - `SLACK_POLLING_INACTIVE_SECONDS`, home-account polling interval overnight and on weekends; defaults to 300 seconds. If Home Socket Mode is disconnected, profile and presence are both polled at this interval when polling is enabled.
+    - `SLACK_HOME_POLLING_ACTIVE_SECONDS`, home-account polling interval on weekdays during active hours; defaults to 30 seconds. If Home Socket Mode is disconnected, profile and presence are both polled at this interval.
+    - `SLACK_HOME_POLLING_INACTIVE_SECONDS`, home-account polling interval overnight and on weekends; defaults to 300 seconds. If Home Socket Mode is disconnected, profile and presence are both polled at this interval when polling is enabled.
     - `SLACK_POLLING_START_TIME`, weekday active-hours start in `HH:mm` local time; defaults to `07:00`
     - `SLACK_POLLING_END_TIME`, weekday active-hours end in `HH:mm` local time; defaults to `19:00`
     - `SLACK_POLLING_TIMEZONE`, optional IANA timezone for the schedule; defaults to the server's local timezone

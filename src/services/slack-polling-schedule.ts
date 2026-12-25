@@ -47,13 +47,13 @@ export default class SlackPollingSchedule {
 
   constructor() {
     this.homeActiveIntervalSeconds = readPositiveInteger(
-      'SLACK_POLLING_ACTIVE_SECONDS',
-      process.env.SLACK_POLLING_ACTIVE_SECONDS,
+      'SLACK_HOME_POLLING_ACTIVE_SECONDS',
+      process.env.SLACK_HOME_POLLING_ACTIVE_SECONDS,
       30
     );
     this.homeInactiveIntervalSeconds = readPositiveInteger(
-      'SLACK_POLLING_INACTIVE_SECONDS',
-      process.env.SLACK_POLLING_INACTIVE_SECONDS,
+      'SLACK_HOME_POLLING_INACTIVE_SECONDS',
+      process.env.SLACK_HOME_POLLING_INACTIVE_SECONDS,
       300
     );
     this.workActiveIntervalSeconds = readPositiveInteger(
