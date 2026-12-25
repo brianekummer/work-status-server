@@ -2,13 +2,17 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const SlackService = require('../dist/src/services/slack-service').default;
+const Logger = require('../dist/src/services/logger').default;
 
 test('uses the event-cached work profile while polling presence', async () => {
   const previousToken = process.env.SLACK_TOKEN_WORK;
   const previousFetch = global.fetch;
+  const previousDebug = Logger.debug;
   const requestedUrls = [];
+  const debugMessages = [];
 
   process.env.SLACK_TOKEN_WORK = 'test-token';
+  Logger.debug = message => debugMessages.push(message);
   global.fetch = async url => {
     requestedUrls.push(url);
     return {
@@ -32,6 +36,10 @@ test('uses the event-cached work profile while polling presence', async () => {
     assert.deepEqual(requestedUrls, ['https://slack.com/api/users.getPresence']);
     assert.equal(status.text, 'Working');
     assert.equal(status.presence, 'away');
+    assert.ok(debugMessages.includes('Querying Slack API for WORK: users.getPresence'));
+    assert.ok(debugMessages.includes(
+      'Resolved SLACK for WORK (profile: cache, presence: Slack API): :computer:/Working/0/away'
+    ));
 
     service.updateWorkProfile({
       status_text: 'Lunch',
@@ -43,8 +51,13 @@ test('uses the event-cached work profile while polling presence', async () => {
     assert.deepEqual(requestedUrls, ['https://slack.com/api/users.getPresence']);
     assert.equal(eventUpdatedStatus.text, 'Lunch');
     assert.equal(eventUpdatedStatus.presence, 'away');
+    assert.equal(debugMessages.filter(message => message.startsWith('Querying Slack API')).length, 1);
+    assert.ok(debugMessages.includes(
+      'Resolved SLACK for WORK (profile: cache, presence: cache): :sandwich:/Lunch/0/away'
+    ));
   } finally {
     global.fetch = previousFetch;
+    Logger.debug = previousDebug;
     if (previousToken === undefined) {
       delete process.env.SLACK_TOKEN_WORK;
     } else {

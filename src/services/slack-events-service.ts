@@ -32,7 +32,7 @@ export default class SlackEventsService {
 
     this.client.on('connected', () => {
       this.connected = true;
-      Logger.info('Slack Socket Mode connected');
+      Logger.debug('Slack Socket Mode connected');
       this.onConnected();
     });
 

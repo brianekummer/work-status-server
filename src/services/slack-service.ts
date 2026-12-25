@@ -37,6 +37,17 @@ export default class SlackService {
   }
 
 
+  private querySlackApi(
+    accountName: string,
+    endpoint: string,
+    logLabel: string,
+    requestOptions: RequestInit
+  ): Promise<Response> {
+    Logger.debug(`Querying Slack API for ${accountName}: ${endpoint}`);
+    return Utilities.fetchWithRetry(`https://slack.com/api/${endpoint}`, requestOptions, logLabel);
+  }
+
+
   /**
    * Get Slack status for a given account, which includes status and presence
    *
@@ -67,10 +78,10 @@ export default class SlackService {
     try {
       const [profileResponse, presenceResponse] = await Promise.all([
         refreshProfile
-          ? Utilities.fetchWithRetry('https://slack.com/api/users.profile.get', requestOptions, `${accountName} profile fetch`)
+          ? this.querySlackApi(accountName, 'users.profile.get', `${accountName} profile fetch`, requestOptions)
           : Promise.resolve(undefined),
         refreshPresence
-          ? Utilities.fetchWithRetry('https://slack.com/api/users.getPresence', requestOptions, `${accountName} presence fetch`)
+          ? this.querySlackApi(accountName, 'users.getPresence', `${accountName} presence fetch`, requestOptions)
           : Promise.resolve(undefined)
       ]);
 
@@ -103,7 +114,11 @@ export default class SlackService {
       }
 
       const slackStatus = SlackStatus.fromProfile(profile, this.cachedPresences[account] || '');
-      Logger.debug(`Got SLACK for ${accountName}: ${slackStatus.toString()}`);
+      const profileSource = profileResponse ? 'Slack API' : 'cache';
+      const presenceSource = presenceResponse ? 'Slack API' : 'cache';
+      Logger.debug(
+        `Resolved SLACK for ${accountName} (profile: ${profileSource}, presence: ${presenceSource}): ${slackStatus.toString()}`
+      );
       return slackStatus;
 
     } catch (err: unknown) {
