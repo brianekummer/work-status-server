@@ -5,10 +5,16 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 
 import Client from '../models/client';
 import CombinedStatus from '../models/combined-status';
-import type { StatusWorkerResponse } from '../models/status-worker-message';
+import {
+  StatusWorkerRequestType,
+  StatusWorkerResponseType,
+  type StatusWorkerResponse
+} from '../models/status-worker-message';
 import {
   isSlackAccountName,
+  isSlackPresence,
   isSlackStatusKey,
+  SlackAccount,
   type SlackAccountName,
   type SlackStatusCommand
 } from '../models/slack-status-command';
@@ -42,7 +48,7 @@ function parseSlackStatusCommand(body: unknown): SlackStatusCommand | undefined 
   }
 
   const presence = body.presence === undefined ? '' : body.presence;
-  if (presence !== '' && presence !== 'auto' && presence !== 'away') {
+  if (!isSlackPresence(presence)) {
     return undefined;
   }
 
@@ -111,12 +117,12 @@ export default class StatusController {
       userId: string;
     }> = [
       {
-        account: 'WORK',
+        account: SlackAccount.WORK,
         appToken: process.env.SLACK_APP_TOKEN_WORK || '',
         userId: process.env.SLACK_USER_ID_WORK || ''
       },
       {
-        account: 'HOME',
+        account: SlackAccount.HOME,
         appToken: process.env.SLACK_APP_TOKEN_HOME || '',
         userId: process.env.SLACK_USER_ID_HOME || ''
       }
@@ -135,7 +141,7 @@ export default class StatusController {
         configuration.appToken,
         configuration.userId,
         (account, profile) => this.worker.postMessage({
-          type: 'profile_update',
+          type: StatusWorkerRequestType.PROFILE_UPDATE,
           combinedStatus: this.combinedStatus,
           account,
           profile
@@ -336,7 +342,7 @@ export default class StatusController {
 
       this.pendingSlackStatusRequests.set(requestId, { resolve, timeout });
       this.worker.postMessage({
-        type: 'set_slack_status',
+        type: StatusWorkerRequestType.SET_SLACK_STATUS,
         requestId,
         combinedStatus: this.combinedStatus,
         ...command
@@ -385,7 +391,7 @@ export default class StatusController {
    *                            CombinedStatus object
    */
   private processWorkerThreadMessage(message: StatusWorkerResponse) {
-    if (message.type === 'slack_status_result') {
+    if (message.type === StatusWorkerResponseType.SLACK_STATUS_RESULT) {
       const pendingRequest = this.pendingSlackStatusRequests.get(message.requestId);
       if (pendingRequest) {
         clearTimeout(pendingRequest.timeout);
@@ -427,11 +433,11 @@ export default class StatusController {
 
   private tellWorkerToGetLatestSlackStatus(forceProfileAccounts: SlackAccountName[] = []) {
     const now = Date.now();
-    const refreshWorkProfile = forceProfileAccounts.includes('WORK')
-      || !this.isSlackSocketConnected('WORK')
+    const refreshWorkProfile = forceProfileAccounts.includes(SlackAccount.WORK)
+      || !this.isSlackSocketConnected(SlackAccount.WORK)
       || now >= this.nextWorkProfileRefreshAt;
-    const refreshHomeProfile = forceProfileAccounts.includes('HOME')
-      || !this.isSlackSocketConnected('HOME')
+    const refreshHomeProfile = forceProfileAccounts.includes(SlackAccount.HOME)
+      || !this.isSlackSocketConnected(SlackAccount.HOME)
       || now >= this.nextHomeProfileRefreshAt;
     if (refreshWorkProfile) {
       this.nextWorkProfileRefreshAt = now + this.SLACK_STATUS_RECONCILIATION_MS;
@@ -441,7 +447,7 @@ export default class StatusController {
     }
 
     this.worker.postMessage({
-      type: 'refresh',
+      type: StatusWorkerRequestType.REFRESH,
       combinedStatus: this.combinedStatus,
       refreshWorkProfile,
       refreshWorkPresence: true,
@@ -461,9 +467,9 @@ export default class StatusController {
     const workProfileReconciliationDue = now >= this.nextWorkProfileRefreshAt;
     const homeProfileReconciliationDue = now >= this.nextHomeProfileRefreshAt;
     const refreshWorkProfile = workProfileReconciliationDue
-      && (this.isSlackSocketConnected('WORK') || refreshWorkPresence);
+      && (this.isSlackSocketConnected(SlackAccount.WORK) || refreshWorkPresence);
     const refreshHomeProfile = homeProfileReconciliationDue
-      && (this.isSlackSocketConnected('HOME') || refreshHomePresence);
+      && (this.isSlackSocketConnected(SlackAccount.HOME) || refreshHomePresence);
 
     if (refreshWorkPresence) {
       this.lastWorkPresencePollAt = now;
@@ -481,7 +487,7 @@ export default class StatusController {
 
     if (refreshWorkProfile || refreshWorkPresence || refreshHomeProfile || refreshHomePresence) {
       this.worker.postMessage({
-        type: 'refresh',
+        type: StatusWorkerRequestType.REFRESH,
         combinedStatus: this.combinedStatus,
         refreshWorkProfile,
         refreshWorkPresence,

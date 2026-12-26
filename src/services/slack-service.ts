@@ -1,6 +1,9 @@
 import Logger from './logger';
 import SlackStatus, { type SlackProfile } from '../models/slack-status';
 import {
+  SlackAccount,
+  SlackPresenceValue,
+  type SlackAccountName,
   type SlackPresence
 } from '../models/slack-status-command';
 import Utilities from '../utilities/utilities';
@@ -79,7 +82,7 @@ export default class SlackService {
       return SlackStatus.EMPTY_STATUS;
     }
 
-    const accountName = account === SlackService.ACCOUNTS.WORK ? 'WORK' : 'HOME';
+    const accountName = this.getAccountName(account);
     const headers = this.getHeaders(account);
     const requestOptions = { method: 'GET', headers };
 
@@ -145,7 +148,7 @@ export default class SlackService {
    * @param slackStatus - The Slack status
    */
   public async setSlackStatus(account: ACCOUNTS, slackStatus: SlackStatus): Promise<void> {
-    const accountName = account === SlackService.ACCOUNTS.WORK ? 'WORK' : 'HOME';
+    const accountName = this.getAccountName(account);
     const response = await this.querySlackApi(accountName, 'users.profile.set', `${accountName} profile update`, {
       method: 'POST',
       headers: {
@@ -173,7 +176,7 @@ export default class SlackService {
 
 
   public async setPresence(account: ACCOUNTS, presence: Exclude<SlackPresence, ''>): Promise<void> {
-    const accountName = account === SlackService.ACCOUNTS.WORK ? 'WORK' : 'HOME';
+    const accountName = this.getAccountName(account);
     const response = await this.querySlackApi(accountName, 'users.setPresence', `${accountName} presence update`, {
       method: 'POST',
       headers: {
@@ -184,8 +187,8 @@ export default class SlackService {
     });
 
     await this.assertSlackSuccess(response, `${accountName} presence update`);
-    if (presence === 'away') {
-      this.cachedPresences[account] = 'away';
+    if (presence === SlackPresenceValue.AWAY) {
+      this.cachedPresences[account] = SlackPresenceValue.AWAY;
       return;
     }
 
@@ -199,9 +202,13 @@ export default class SlackService {
   private getRequiredToken(account: ACCOUNTS): string {
     const token = this.SLACK_TOKENS[account];
     if (!token) {
-      throw new Error(`No Slack token configured for ${account === SlackService.ACCOUNTS.WORK ? 'WORK' : 'HOME'}`);
+      throw new Error(`No Slack token configured for ${this.getAccountName(account)}`);
     }
     return token;
+  }
+
+  private getAccountName(account: ACCOUNTS): SlackAccountName {
+    return account === SlackService.ACCOUNTS.WORK ? SlackAccount.WORK : SlackAccount.HOME;
   }
 
 

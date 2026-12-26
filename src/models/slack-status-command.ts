@@ -1,7 +1,18 @@
 import SlackStatus from './slack-status';
 
-export const SLACK_ACCOUNTS = ['WORK', 'HOME'] as const;
-export type SlackAccountName = typeof SLACK_ACCOUNTS[number];
+export const SlackAccount = {
+  WORK: 'WORK',
+  HOME: 'HOME'
+} as const;
+export const SLACK_ACCOUNTS = [SlackAccount.WORK, SlackAccount.HOME] as const;
+export type SlackAccountName = typeof SlackAccount[keyof typeof SlackAccount];
+
+export const SlackPresenceValue = {
+  AUTO: 'auto',
+  AWAY: 'away',
+  UNSPECIFIED: ''
+} as const;
+export type SlackPresence = typeof SlackPresenceValue[keyof typeof SlackPresenceValue];
 
 export const SLACK_STATUS_KEYS = [
   'none',
@@ -17,7 +28,6 @@ export const SLACK_STATUS_KEYS = [
   'focusing'
 ] as const;
 export type SlackStatusKey = typeof SLACK_STATUS_KEYS[number];
-export type SlackPresence = 'auto' | 'away' | '';
 
 interface StatusPreset {
   text: string;
@@ -49,6 +59,12 @@ export function isSlackAccountName(value: unknown): value is SlackAccountName {
 
 export function isSlackStatusKey(value: unknown): value is SlackStatusKey {
   return typeof value === 'string' && SLACK_STATUS_KEYS.includes(value as SlackStatusKey);
+}
+
+export function isSlackPresence(value: unknown): value is SlackPresence {
+  return value === SlackPresenceValue.UNSPECIFIED
+    || value === SlackPresenceValue.AUTO
+    || value === SlackPresenceValue.AWAY;
 }
 
 export function getSlackStatusPreset(key: SlackStatusKey): SlackStatus {

@@ -11,8 +11,12 @@ import type {
   SlackAccountName,
   SlackStatusCommand
 } from '../models/slack-status-command';
-import { getSlackStatusPreset } from '../models/slack-status-command';
-import type { StatusWorkerRequest } from '../models/status-worker-message';
+import { getSlackStatusPreset, SlackAccount } from '../models/slack-status-command';
+import {
+  StatusWorkerRequestType,
+  StatusWorkerResponseType,
+  type StatusWorkerRequest
+} from '../models/status-worker-message';
 
 
 /**
@@ -48,15 +52,15 @@ parentPort!.on('message', (request: StatusWorkerRequest) => {
 
 async function handleWorkerRequest(request: StatusWorkerRequest): Promise<void> {
   const oldCombinedStatus = CombinedStatus.fromJsonObject(request.combinedStatus);
-  const refreshWorkProfile = request.type === 'refresh' && request.refreshWorkProfile;
-  const refreshWorkPresence = request.type === 'refresh' && request.refreshWorkPresence;
-  const refreshHomeProfile = request.type === 'refresh' && request.refreshHomeProfile;
-  const refreshHomePresence = request.type === 'refresh' && request.refreshHomePresence;
+  const refreshWorkProfile = request.type === StatusWorkerRequestType.REFRESH && request.refreshWorkProfile;
+  const refreshWorkPresence = request.type === StatusWorkerRequestType.REFRESH && request.refreshWorkPresence;
+  const refreshHomeProfile = request.type === StatusWorkerRequestType.REFRESH && request.refreshHomeProfile;
+  const refreshHomePresence = request.type === StatusWorkerRequestType.REFRESH && request.refreshHomePresence;
   let errors: string[] = [];
 
-  if (request.type === 'profile_update') {
+  if (request.type === StatusWorkerRequestType.PROFILE_UPDATE) {
     slackService.updateProfile(getSlackAccount(request.account), request.profile);
-  } else if (request.type === 'set_slack_status') {
+  } else if (request.type === StatusWorkerRequestType.SET_SLACK_STATUS) {
     errors = await setSlackStatus(request);
   }
 
@@ -67,11 +71,14 @@ async function handleWorkerRequest(request: StatusWorkerRequest): Promise<void> 
     refreshHomeProfile,
     refreshHomePresence
   );
-  parentPort!.postMessage({ type: 'status_update', combinedStatus: newCombinedStatus });
+  parentPort!.postMessage({
+    type: StatusWorkerResponseType.STATUS_UPDATE,
+    combinedStatus: newCombinedStatus
+  });
 
-  if (request.type === 'set_slack_status') {
+  if (request.type === StatusWorkerRequestType.SET_SLACK_STATUS) {
     parentPort!.postMessage({
-      type: 'slack_status_result',
+      type: StatusWorkerResponseType.SLACK_STATUS_RESULT,
       requestId: request.requestId,
       errors
     });
@@ -80,7 +87,7 @@ async function handleWorkerRequest(request: StatusWorkerRequest): Promise<void> 
 
 
 function getSlackAccount(account: SlackAccountName): ACCOUNTS {
-  return account === 'WORK' ? SlackService.ACCOUNTS.WORK : SlackService.ACCOUNTS.HOME;
+  return account === SlackAccount.WORK ? SlackService.ACCOUNTS.WORK : SlackService.ACCOUNTS.HOME;
 }
 
 
