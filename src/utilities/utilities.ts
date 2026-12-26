@@ -37,7 +37,7 @@ export default class Utilities {
         return await fetch(url, options);
       } catch (secondError: unknown) {
         const secondErrorMessage = secondError instanceof Error ? `${secondError.name}: ${secondError.message}` : String(secondError);
-        throw new Error(`${logLabel} failed after retry because ${secondErrorMessage}`);
+        throw new Error(`${logLabel} failed after retry because ${secondErrorMessage}`, { cause: secondError });
       }
     }
   }

@@ -3,6 +3,7 @@ case "$OSTYPE" in
     ##########################################################################
     # Proxmox server
     ##########################################################################
+    export PATH="/usr/local/bin:$PATH"
     source /root/.env
     export LOG_LEVEL="$1"
     cd /opt/work-status-server/dist/src

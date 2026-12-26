@@ -14,6 +14,32 @@ export enum ACCOUNTS {
   HOME = 1
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function getSlackProfile(value: unknown): SlackProfile {
+  if (!isRecord(value) || !isRecord(value.profile)) {
+    throw new Error('Slack profile response was invalid');
+  }
+
+  const profile = value.profile;
+  return {
+    status_text: typeof profile.status_text === 'string' ? profile.status_text : '',
+    status_emoji: typeof profile.status_emoji === 'string' ? profile.status_emoji : '',
+    status_expiration: typeof profile.status_expiration === 'number' ? profile.status_expiration : 0,
+    huddle_state: typeof profile.huddle_state === 'string' ? profile.huddle_state : ''
+  };
+}
+
+function getSlackPresence(value: unknown): string {
+  if (!isRecord(value) || typeof value.presence !== 'string') {
+    throw new Error('Slack presence response was invalid');
+  }
+
+  return value.presence;
+}
+
 
 /**
  * Slack Service
@@ -104,19 +130,11 @@ export default class SlackService {
       }
 
       if (profileResponse) {
-        const profileJson = await profileResponse.json();
-        if (typeof profileJson.profile !== 'object' || profileJson.profile === null) {
-          throw new Error(`Slack profile response was invalid for ${accountName}`);
-        }
-        this.cachedProfiles[account] = profileJson.profile;
+        this.cachedProfiles[account] = getSlackProfile(await profileResponse.json());
       }
 
       if (presenceResponse) {
-        const presenceJson = await presenceResponse.json();
-        if (typeof presenceJson.presence !== 'string') {
-          throw new Error(`Slack presence response was invalid for ${accountName}`);
-        }
-        this.cachedPresences[account] = presenceJson.presence;
+        this.cachedPresences[account] = getSlackPresence(await presenceResponse.json());
       }
 
       const profile = this.cachedProfiles[account];

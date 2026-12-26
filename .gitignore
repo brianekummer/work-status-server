@@ -8,7 +8,6 @@
 # node_modules should not be checked in, can use the command "npm install"
 # to rebuild this folder
 node_modules
-package-lock.json
 
 .vscode/*
 

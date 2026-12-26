@@ -119,7 +119,7 @@ These are things that are a little odd, but I'll live with them because fixing t
     - This is a little odd, but is such a minor issue that it's not worth coding for.
 
 ## Building
-Use `npm run build` and `npm run lint`
+Use Node.js 24 or newer (the server was updated to Node.js 26 LTS). Install dependencies with `npm ci`, then use `npm run build` and `npm run lint`.
 
 ## Running Locally
 Use the shell script `start-service.sh`, which optionally takes the desired log level (`INFO`|`DEBUG`|`ERROR`) as its only parameter
