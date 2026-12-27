@@ -193,7 +193,11 @@ export default class SlackService {
   }
 
 
-  public async setPresence(account: ACCOUNTS, presence: Exclude<SlackPresence, ''>): Promise<void> {
+  public async setPresence(
+    account: ACCOUNTS,
+    presence: Exclude<SlackPresence, ''>,
+    refreshAfterSet: boolean = true
+  ): Promise<void> {
     const accountName = this.getAccountName(account);
     const response = await this.querySlackApi(accountName, 'users.setPresence', `${accountName} presence update`, {
       method: 'POST',
@@ -210,9 +214,11 @@ export default class SlackService {
       return;
     }
 
-    const status = await this.getSlackStatus(account, false, true);
-    if (status === SlackStatus.ERROR_STATUS) {
-      throw new Error(`Could not refresh ${accountName} presence after setting it to auto`);
+    if (refreshAfterSet) {
+      const status = await this.getSlackStatus(account, false, true);
+      if (status === SlackStatus.ERROR_STATUS) {
+        throw new Error(`Could not refresh ${accountName} presence after setting it to auto`);
+      }
     }
   }
 

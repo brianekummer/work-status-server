@@ -64,12 +64,13 @@ async function handleWorkerRequest(request: StatusWorkerRequest): Promise<void> 
     errors = await setSlackStatus(request);
   }
 
+  const refreshPresenceAfterCommand = request.type === StatusWorkerRequestType.SET_SLACK_STATUS;
   const newCombinedStatus = await getLatestStatus(
     oldCombinedStatus,
     refreshWorkProfile,
-    refreshWorkPresence,
+    refreshWorkPresence || refreshPresenceAfterCommand,
     refreshHomeProfile,
-    refreshHomePresence
+    refreshHomePresence || refreshPresenceAfterCommand
   );
   parentPort!.postMessage({
     type: StatusWorkerResponseType.STATUS_UPDATE,
@@ -98,7 +99,7 @@ async function setSlackStatus(request: SlackStatusCommand): Promise<string[]> {
       const slackAccount = getSlackAccount(account);
       await slackService.setSlackStatus(slackAccount, getSlackStatusPreset(request.statusKey));
       if (request.presence) {
-        await slackService.setPresence(slackAccount, request.presence);
+        await slackService.setPresence(slackAccount, request.presence, false);
       }
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);

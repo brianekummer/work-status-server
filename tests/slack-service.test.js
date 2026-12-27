@@ -188,6 +188,54 @@ test('writes Slack status and presence through the configured account token', as
   }
 });
 
+test('can defer auto-presence readback until a batched account presence refresh', async () => {
+  const previousWorkToken = process.env.SLACK_TOKEN_WORK;
+  const previousHomeToken = process.env.SLACK_TOKEN_HOME;
+  const previousFetch = global.fetch;
+  const requests = [];
+
+  process.env.SLACK_TOKEN_WORK = 'test-work-token';
+  process.env.SLACK_TOKEN_HOME = 'test-home-token';
+  global.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => url.includes('users.getPresence')
+        ? { presence: 'away' }
+        : { ok: true }
+    };
+  };
+
+  try {
+    const service = new SlackService();
+    await service.setPresence(SlackService.ACCOUNTS.WORK, 'auto', false);
+    await Promise.all([
+      service.getSlackStatus(SlackService.ACCOUNTS.WORK, false, true),
+      service.getSlackStatus(SlackService.ACCOUNTS.HOME, false, true)
+    ]);
+
+    assert.deepEqual(requests.map(request => request.url), [
+      'https://slack.com/api/users.setPresence',
+      'https://slack.com/api/users.getPresence',
+      'https://slack.com/api/users.getPresence'
+    ]);
+  } finally {
+    global.fetch = previousFetch;
+    if (previousWorkToken === undefined) {
+      delete process.env.SLACK_TOKEN_WORK;
+    } else {
+      process.env.SLACK_TOKEN_WORK = previousWorkToken;
+    }
+    if (previousHomeToken === undefined) {
+      delete process.env.SLACK_TOKEN_HOME;
+    } else {
+      process.env.SLACK_TOKEN_HOME = previousHomeToken;
+    }
+  }
+});
+
 test('rejects Slack API-level failures when setting status', async () => {
   const previousToken = process.env.SLACK_TOKEN_WORK;
   const previousFetch = global.fetch;

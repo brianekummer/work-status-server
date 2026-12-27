@@ -70,7 +70,7 @@ You need to define an app in Slack to get a security token which you can use to 
     - The wall and desk phones make a call to /api/status-updates to initiate getting status updates streamed to them
     - Slack profile change events arrive over a Socket Mode WebSocket
     - The webhook that Home Assistant calls is /api/home-assistant-update
-    - AHK sets Slack status through the authenticated `/update-slack-status` endpoint. Successful commands update the worker's cached profile/presence; Socket Mode events and scheduled polling maintain the display.
+    - AHK sets Slack status through the authenticated `/update-slack-status` endpoint. Commands refresh both accounts' presence before updating the display; Socket Mode events and scheduled polling maintain profile and presence state between commands.
 - Slack Socket Mode setup
     - Configure each Slack workspace/account's app independently: subscribe to `user_change`, enable Socket Mode, and create an app-level token (`xapp-`) with `connections:write`. Events include status fields but not presence; presence still needs to be queried ([Slack event docs](https://docs.slack.dev/reference/events/user_change), [status and presence docs](https://docs.slack.dev/apis/web-api/user-presence-and-status)).
     - Work uses `SLACK_APP_TOKEN_WORK` and `SLACK_USER_ID_WORK`; Home uses `SLACK_APP_TOKEN_HOME` and `SLACK_USER_ID_HOME`. Each connection filters to its configured user ID.
