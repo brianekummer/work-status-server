@@ -104,6 +104,7 @@ You need to define an app in Slack to get a security token which you can use to 
     - `SLACK_POLLING_END_TIME`, weekday active-hours end in `HH:mm` local time; defaults to `19:00`
     - `SLACK_POLLING_TIMEZONE`, optional IANA timezone for the schedule; defaults to the server's local timezone
     - `SLACK_STATUS_RECONCILIATION_SECONDS`, how often to re-fetch each connected Socket Mode account's profile; defaults to 21600 seconds (6 hours)
+    - `SLACK_RECONNECT_ERROR_TIMEOUT_SECONDS`, how long a Socket Mode connection can remain disconnected before logging an error; defaults to 45 seconds
     - `SLACK_APP_TOKEN_WORK` and `SLACK_USER_ID_WORK`, both required to enable Work Socket Mode profile events.
     - `SLACK_APP_TOKEN_HOME` and `SLACK_USER_ID_HOME`, both required to enable Home Socket Mode profile events.
     - `WORK_STATUS_CALLBACK_SECRET`, required to authorize AHK status commands and also used to protect Teams callbacks when configured.
