@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { SocketModeClient } from '@slack/socket-mode';
 import Logger from './logger';
 import type { SlackProfile } from '../models/slack-status';
@@ -46,7 +47,7 @@ export default class SlackEventsService {
     }
 
     this.client.on('error', (error: Error) => {
-      Logger.error(`Slack Socket Mode ${this.account} error: ${error.message}`);
+      Logger.error(`Slack Socket Mode ${this.account} error: ${inspect(error, { depth: 3, breakLength: Infinity })}`);
     });
   }
 

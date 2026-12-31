@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const SlackEventsService = require('../dist/src/services/slack-events-service').default;
+const Logger = require('../dist/src/services/logger').default;
 
 test('acks user_change and forwards only the configured user profile', async () => {
   const profiles = [];
@@ -46,4 +47,22 @@ test('tracks connection state and catches up on each connection', () => {
   service.client.emit('connected');
   assert.equal(service.isConnected, true);
   assert.equal(catchUps, 2);
+});
+
+test('logs Socket Mode error details when the error message is empty', () => {
+  const originalError = Logger.error;
+  let loggedMessage;
+  Logger.error = message => { loggedMessage = message; };
+
+  try {
+    const service = new SlackEventsService('WORK', 'xapp-test', 'U_WORK', () => {}, () => {});
+    const error = Object.assign(new Error(''), { code: 'ECONNRESET', syscall: 'read' });
+    service.client.emit('error', error);
+
+    assert.match(loggedMessage, /Slack Socket Mode WORK error/);
+    assert.match(loggedMessage, /ECONNRESET/);
+    assert.match(loggedMessage, /syscall: 'read'/);
+  } finally {
+    Logger.error = originalError;
+  }
 });
